@@ -213,7 +213,10 @@ resource "aws_iam_role_policy" "deploy" {
           "ssm:*", "states:*", "apigateway:*", "ecr:*", "kms:*",
           "ec2:*", "ecs:*", "elasticloadbalancing:*", "ses:*", "sagemaker:*",
           "cognito-idp:*", "cognito-identity:*", "application-autoscaling:*",
-          "guardduty:*", "inspector2:*", "securityhub:*", "sts:*"
+          "guardduty:*", "inspector2:*", "securityhub:*", "sts:*",
+          # Hosted-application modules (StrataDev): workspace file systems and the private DNS
+          # name workspace tasks use to reach their gateway (Cloud Map, which manages Route 53).
+          "elasticfilesystem:*", "servicediscovery:*", "route53:*"
         ],
         Resource = "*"
       }

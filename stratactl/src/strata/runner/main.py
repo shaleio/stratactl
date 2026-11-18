@@ -96,6 +96,22 @@ def _guard_plan(tofu_dir: Path, env: dict | None) -> None:
         print("runner: plan guard: no protected resources destroyed or replaced", flush=True)
 
 
+def _guard_facies(tofu_dir: Path, env: dict | None, block: dict) -> None:
+    """Refuse to apply a Facies plan that creates, changes or destroys anything not named for
+    that Facies. There is no override flag: a deliberate shared reference is declared in the
+    bundle manifest (facies.shared_resources), where it is reviewed with the bundle."""
+    from strata import facies as facies_
+
+    out = subprocess.run(["tofu", "show", "-json", "plan.bin"], cwd=str(tofu_dir), env=env,
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f"facies guard: tofu show -json failed (exit {out.returncode})")
+    facies_.check_plan(json.loads(out.stdout), block)
+    shared = block.get("shared_resources") or []
+    print("runner: facies guard: every planned change is inside the Facies boundary"
+          + (f" (declared shared: {', '.join(shared)})" if shared else ""), flush=True)
+
+
 def _scoped_deploy_env(session, m, region: str, state_bucket: str, lock_table: str) -> dict | None:
     """Decision A: assume the deploy role with a session policy derived from the
     module manifest, so tofu runs with module-scoped least privilege. Returns an
@@ -136,6 +152,85 @@ def _scoped_deploy_env(session, m, region: str, state_bucket: str, lock_table: s
     env["AWS_DEFAULT_REGION"] = region
     print(f"runner: assumed deploy role — {note}.", flush=True)
     return env
+
+
+def _deploy_session(session, deploy_env: dict | None, region: str):
+    """A boto3 session with the same (module-scoped) credentials tofu ran with, so anything the
+    runner does for the module beyond tofu is held to the module's declared permissions too."""
+    if not deploy_env:
+        return session
+    return boto3.Session(
+        aws_access_key_id=deploy_env["AWS_ACCESS_KEY_ID"],
+        aws_secret_access_key=deploy_env["AWS_SECRET_ACCESS_KEY"],
+        aws_session_token=deploy_env["AWS_SESSION_TOKEN"],
+        region_name=region,
+    )
+
+
+def _precheck_blocks(tofu_dir: Path, env: dict | None, session, packages: list, owner: str) -> None:
+    """Before apply: the bundle must say where its external blocks go, and none of them may be
+    a changed copy of a version that is already installed. Stops the job while nothing has been
+    changed. (The conflict check needs the two outputs to be known at plan time; when they are
+    not, publishing still enforces it after apply.)"""
+    from strata import blocks as blocks_
+
+    out = subprocess.run(["tofu", "show", "-json", "plan.bin"], cwd=str(tofu_dir), env=env,
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f"blocks: tofu show -json failed (exit {out.returncode})")
+    planned = (json.loads(out.stdout).get("planned_values") or {}).get("outputs") or {}
+    missing = [k for k in (blocks_.OUTPUT_BUCKET, blocks_.OUTPUT_TABLE) if k not in planned]
+    if missing:
+        blocks_.require_target({})          # raises with the explanation
+    bucket, table_name = blocks_.target_from_outputs(planned)
+    if not (bucket and table_name):
+        print("runner: blocks: target not known until apply — version conflicts are checked when publishing",
+              flush=True)
+        return
+    clashes = blocks_.conflicts(session.resource("dynamodb").Table(table_name), packages, owner)
+    if clashes:
+        raise RuntimeError("external block version conflict:\n  " + "\n  ".join(clashes))
+    print(f"runner: blocks: {len(packages)} block(s) can be published to s3://{bucket}/"
+          f"{blocks_.PREFIX}/{owner}/ (registry {table_name})", flush=True)
+
+
+def _retire_blocks(tofu_dir: Path, env: dict | None, session, owner: str):
+    """Uninstall, step 1: stop the module's external blocks resolving before anything is
+    destroyed. Returns what `_remove_blocks` needs afterwards, or None when the module has no
+    blocks. Never fails the uninstall — destroy must always be possible."""
+    from strata import blocks as blocks_
+
+    try:
+        raw = subprocess.check_output(["tofu", "output", "-json"], cwd=str(tofu_dir), env=env)
+        bucket, table_name = blocks_.target_from_outputs(json.loads(raw or b"{}"))
+        if not (bucket and table_name):
+            return None
+        table = session.resource("dynamodb").Table(table_name)
+        rows = blocks_.set_status(table, owner, blocks_.DISABLED)
+        if not rows:
+            return None
+        print(f"runner: blocks: disabled {len(rows)} installed block version(s) of {owner}", flush=True)
+        return bucket, table
+    except Exception as exc:  # noqa: BLE001
+        print(f"runner: WARNING - could not disable external blocks of {owner}: {exc}", flush=True)
+        return None
+
+
+def _remove_blocks(session, owner: str, target) -> None:
+    """Uninstall, step 2 (after destroy): delete the disabled versions' files and rows."""
+    from strata import blocks as blocks_
+
+    if not target:
+        return
+    bucket, table = target
+    try:
+        rows = blocks_.remove(session.client("s3"), table, bucket, owner)
+        print(f"runner: blocks: removed {len(rows)} block version(s) and their files from "
+              f"s3://{bucket}/{blocks_.PREFIX}/{owner}/", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"runner: WARNING - external blocks of {owner} are disabled but could not be removed "
+              f"({exc}). Finish with: stratactl blocks remove --module-id {owner} --bucket {bucket} "
+              f"--table {table.name}", flush=True)
 
 
 def _output(outputs: dict, key: str):
@@ -265,6 +360,32 @@ def main() -> int:
         state_key = os.environ.get("STRATA_STATE_KEY") or m.state_key
         tofu_dir = workdir / "tofu"
 
+        # A Facies is an independently stratified deployment of another module. Its identity,
+        # lineage and state location are fixed: check them before any tofu runs.
+        existing_install = None
+        if m.facies:
+            from strata import facies as facies_
+
+            if module_id != m.module_id:
+                raise RuntimeError(f"this job is for '{module_id}' but the bundle is the Facies "
+                                   f"'{m.module_id}'")
+            state_key = m.state_key  # part of the Facies' identity; never overridden
+            existing_install = installs.get(session, install_table, m.module_id)
+            facies_.check_lineage(existing_install, m.facies)
+            facies_.check_state_isolation(installs.list_all(session, install_table), m.module_id, state_key)
+            print(f"runner: facies {m.module_id} (origin {m.facies['origin_module_id']}) — "
+                  f"isolated state {state_key}", flush=True)
+
+        # External HTML blocks the bundle ships (blocks/*/block.json). Checked here, from the
+        # verified bundle and before anything is planned; published after a successful apply.
+        from strata import blocks as blocks_
+
+        block_packages = blocks_.load_bundle(workdir) if action in ("install", "update") else []
+        block_owner = blocks_.owner_id(m.module_id, m.facies) if block_packages else m.module_id
+        if block_packages:
+            print("runner: bundle ships external block(s): "
+                  + ", ".join(f"{p.block} {p.version}" for p in block_packages), flush=True)
+
         # surface config/defaults.json to tofu as auto-loaded vars, if present
         defaults = workdir / "config" / "defaults.json"
         if defaults.is_file():
@@ -355,10 +476,23 @@ def main() -> int:
         if action in ("install", "update"):
             _tofu(["plan", "-input=false", "-out=plan.bin"], tofu_dir, env=deploy_env)
             _guard_plan(tofu_dir, deploy_env)
+            if m.facies:
+                _guard_facies(tofu_dir, deploy_env, m.facies)
+            blocks_session = _deploy_session(session, deploy_env, region)
+            if block_packages:
+                _precheck_blocks(tofu_dir, deploy_env, blocks_session, block_packages, block_owner)
             _tofu(["apply", "-input=false", "-auto-approve", "plan.bin"], tofu_dir, env=deploy_env)
             outputs_raw = subprocess.check_output(["tofu", "output", "-json"],
                                                   cwd=str(tofu_dir), env=deploy_env)
             outputs = json.loads(outputs_raw or b"{}")
+
+            # The module is installed; now its block versions: every file to the customer's
+            # bucket first, then the registry row that makes the version resolvable.
+            if block_packages:
+                blocks_.publish_bundle(blocks_session, block_packages, module_id=block_owner,
+                                       outputs=outputs, module_version=m.version, facies=m.facies,
+                                       installed_by=job_id,
+                                       log=lambda line: print(f"runner: {line}", flush=True))
 
             # Delivery mode (manifest): "local" persists the verified bundle into
             # the customer bucket so update/uninstall/destroy work offline and
@@ -371,10 +505,14 @@ def main() -> int:
                 print(f"runner: delivery=local — bundle cached to {bundle_uri}", flush=True)
             else:
                 print("runner: delivery=managed — bundle not persisted to the customer bucket", flush=True)
+            facies_record = None
+            if m.facies:
+                from strata import facies as facies_
+                facies_record = facies_.record(m.facies, existing_install)
             installs.upsert(session, install_table, module_id=module_id, version=version,
                             state_key=state_key, outputs=outputs, job_id=job_id,
                             delivery=m.delivery, bundle_uri=bundle_uri,
-                            sha256=actual, signature=signature)
+                            sha256=actual, signature=signature, facies=facies_record)
 
             # Post-apply health gate (E13): "apply SUCCEEDED" is not "the app is running".
             # When the module exposes an ECS service, wait for it to stabilize and surface
@@ -385,7 +523,11 @@ def main() -> int:
         elif action in ("uninstall", "destroy"):
             if not m.supports_destroy:
                 raise RuntimeError(f"module {module_id} does not support destroy")
+            blocks_session = _deploy_session(session, deploy_env, region)
+            retired = _retire_blocks(tofu_dir, deploy_env, blocks_session,
+                                     blocks_.owner_id(m.module_id, m.facies))
             _tofu(["destroy", "-input=false", "-auto-approve"], tofu_dir, env=deploy_env)
+            _remove_blocks(blocks_session, blocks_.owner_id(m.module_id, m.facies), retired)
             installs.mark_removed(session, install_table, module_id, job_id=job_id)
         else:
             raise RuntimeError(f"unknown action '{action}'")

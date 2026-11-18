@@ -27,7 +27,8 @@ def upsert(session, table_name: str, *, module_id: str, version: str, state_key:
            status: str = INSTALLED, outputs: Optional[dict] = None,
            job_id: Optional[str] = None, previous_version: Optional[str] = None,
            delivery: str = "local", bundle_uri: Optional[str] = None,
-           sha256: Optional[str] = None, signature: Optional[str] = None) -> None:
+           sha256: Optional[str] = None, signature: Optional[str] = None,
+           facies: Optional[dict] = None) -> None:
     item: dict[str, Any] = {
         "module_id": module_id,
         "version": version,
@@ -51,6 +52,11 @@ def upsert(session, table_name: str, *, module_id: str, version: str, state_key:
         item["last_job"] = job_id
     if previous_version:
         item["previous_version"] = previous_version
+    if facies:
+        # Deployment lineage for a Facies (strata.facies.record). Written here, by the installer
+        # in the customer account — never taken from a display name — so UIs can show where an
+        # independently deployed copy came from regardless of what it is called.
+        item["facies"] = facies
     try:
         _table(session, table_name).put_item(Item=item)
     except Exception as exc:

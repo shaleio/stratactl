@@ -86,6 +86,9 @@ def _build_parser() -> argparse.ArgumentParser:
     _envcmd.add_parser(sub)
     _envcmd.add_planguard_parser(sub)
 
+    from strata.commands import blocks as _blocks
+    _blocks.add_parser(sub)
+
     sub.add_parser("list", help="List installed modules.")
 
     sp = sub.add_parser("logs", help="Show/tail logs for a job.")
@@ -212,9 +215,11 @@ def main(argv: list[str] | None = None) -> int:
             "fetch-bundle": lambda: commands.fetch_bundle.run(settings, args),
             "env": lambda: commands.envcmd.run(settings, args),
             "plan-guard": lambda: commands.envcmd.run_planguard(settings, args),
+            "blocks": lambda: commands.blocks.run(settings, args),
         }
         rc = int(dispatch[args.command]() or 0)
-        if rc == 0:
+        # Not after machine-readable output: `blocks list --json` must stay valid JSON.
+        if rc == 0 and not getattr(args, "json", False):
             print("done 🐒🔨")   # Shaleio / MonkeyHammer
         return rc
     except StrataError as exc:

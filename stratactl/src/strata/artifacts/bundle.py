@@ -11,6 +11,7 @@ Bundle layout:
 from __future__ import annotations
 
 import hashlib
+import stat
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -61,19 +62,39 @@ def verify_sha256(path: Path, expected: Optional[str]) -> str:
     return actual
 
 
+MAX_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024   # 2 GiB cap on what a bundle may expand to
+
+
 def safe_extract(zip_path: Path, workdir: Path) -> Path:
-    """Extract a zip, rejecting absolute paths / traversal / overlarge bundles."""
+    """Extract a zip, rejecting absolute paths / traversal / links / overlarge bundles.
+
+    Checked before anything is written:
+      * every entry resolves strictly inside `workdir` (a real containment test — a string
+        prefix check would accept a sibling such as `<workdir>-evil/...`);
+      * no symlink or other special entry (a link could redirect a later write outside);
+      * the declared uncompressed size stays under MAX_UNPACKED_BYTES (zip-bomb guard).
+    """
     workdir.mkdir(parents=True, exist_ok=True)
+    root = workdir.resolve()
     try:
         with zipfile.ZipFile(zip_path) as zf:
-            members = zf.namelist()
-            if len(members) > MAX_FILES:
+            infos = zf.infolist()
+            if len(infos) > MAX_FILES:
                 raise ArtifactError("bundle has too many entries")
-            for name in members:
-                target = (workdir / name).resolve()
-                if not str(target).startswith(str(workdir.resolve())):
+            total = 0
+            for info in infos:
+                name = info.filename
+                # Unix file type lives in the high bits of external_attr; 0 = not recorded.
+                ftype = stat.S_IFMT((info.external_attr >> 16) & 0o177777)
+                if ftype not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise ArtifactError(f"bundle contains a link or special file: {name}")
+                target = (root / name).resolve()
+                if target != root and root not in target.parents:
                     raise ArtifactError(f"unsafe path in bundle: {name}")
-            zf.extractall(workdir)
+                total += info.file_size
+                if total > MAX_UNPACKED_BYTES:
+                    raise ArtifactError("bundle expands beyond the size cap")
+            zf.extractall(root)
     except zipfile.BadZipFile as exc:
         raise ArtifactError(f"corrupt bundle: {exc}") from exc
     return workdir

@@ -3,6 +3,63 @@
 All notable changes to StrataCTL. Format loosely follows Keep a Changelog;
 versions follow the package version in `pyproject.toml`.
 
+## [Unreleased]
+
+Facies — installing a module as an independently stratified deployment — and the StrataCI
+permissions a hosted-application module (StrataDev) needs. Ordinary module installs are unchanged:
+none of this applies unless a bundle declares itself a Facies.
+
+> `strata.__version__` is deliberately not bumped here. The runner installs
+> `stratactl==<the launching CLI's version>` from PyPI, so the version must only change together
+> with a published release.
+
+### Added
+- **Facies bundles** (`strata/facies.py`). A bundle whose `stratabi-module.json` has a `facies`
+  block and a `<origin>_facies_<epoch>_<token>` module id is installed as its own deployment:
+  - **Identity + lineage**: the id must be well-formed and the block must name it and its
+    `origin_module_id`. Lineage is recorded on the install-registry row (`facies` map) at first
+    install and is immutable afterwards — an update that claims a different origin is refused.
+  - **State isolation**: the state key must be the Facies' own
+    (`facies/<deployment>/<facies_id>/terraform.tfstate`); the runner refuses a key any other
+    install uses, and ignores `STRATA_STATE_KEY` for a Facies.
+  - **Plan boundary**: before apply, the runner checks `tofu show -json` and refuses a plan that
+    creates, changes or destroys anything not named for the Facies — the source module's
+    resources, another module's registry row or S3 object, a shared bucket's configuration.
+    There is no override flag; an intended shared reference is declared, per address, under
+    `facies.shared_resources` in the manifest.
+- **`stratactl plan-guard --manifest stratabi-module.json`** applies the same Facies boundary in a
+  bring-your-own pipeline. `--allow-replace` does not relax it.
+- **`stratactl list`** marks Facies installs: `[Facies] [<origin>]`.
+- **External HTML blocks** (`strata/blocks.py`). A bundle may ship reusable HTML/JavaScript
+  visualizations for StrataBI's `raw_html` block as `blocks/<block>/block.json` + files. Nothing
+  changes for bundles without a `blocks/` directory.
+  - **Install / update**: the runner validates every block from the verified bundle before
+    planning; requires the module's OpenTofu to declare where they go (outputs
+    `stratabi_system_bucket`, `external_block_registry_table`); refuses, before apply, a changed
+    copy of a version that is already installed; and after a successful apply publishes each
+    block — every file to `s3://<bucket>/external-blocks/<module_id>/<block>/<version>/`
+    (uploaded with a SHA-256 S3 verifies), then the registry row. A version is never
+    overwritten; old versions stay.
+  - **Uninstall**: the module's block versions are disabled before `tofu destroy` and their
+    files and rows removed after it. A failure here never blocks the destroy.
+  - **Validation** is strict and offline: scripts and styles only from files the manifest
+    declares (nothing from the network), third-party libraries named with version, license and a
+    notice file shipped in the package, the example checked against the options schema, an
+    allow-list of file types, no links or dotfiles, size limits.
+  - **`stratactl blocks validate | publish | list | disable | enable | remove`** — the same
+    steps for a pipeline of your own, and for looking after what is installed. `blocks list
+    --json` prints the registry rows and nothing else (no closing "done" line), so it can be piped.
+  - A Facies publishes under its own id, with its lineage on the row.
+- **StrataCI deploy role** gains `elasticfilesystem:*`, `servicediscovery:*` and `route53:*`
+  (workspace file systems and the private DNS name StrataDev's workspace tasks use to reach their
+  gateway). Existing accounts: re-run `stratactl bootstrap` to pick it up.
+
+### Fixed
+- **Bundle extraction containment.** `safe_extract` compared path *strings*, so an entry such as
+  `../<workdir>-evil/x` passed the check. It now tests real path containment, rejects symlink and
+  other special entries, and caps the declared uncompressed size. Affects every install, not just
+  Facies.
+
 ## [1.7.8] — 2026-11-14
 
 Upgrade safety: an update can no longer pick up a different network from the operator's

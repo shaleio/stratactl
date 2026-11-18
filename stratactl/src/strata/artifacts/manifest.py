@@ -21,8 +21,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
+from strata import facies as facies_
 from strata.errors import ManifestError
 
 VALID_ENTRYPOINTS = {"tofu"}
@@ -45,6 +46,9 @@ class Manifest:
     required_permissions: list[Any] = field(default_factory=list)
     supports_destroy: bool = False
     raw: dict[str, Any] = field(default_factory=dict)
+    # Set only for a bundle that declares itself a Facies (an independently stratified
+    # deployment of another module); see strata.facies. None for every ordinary module.
+    facies: Optional[dict[str, Any]] = None
 
     @property
     def permissions_are_scoped(self) -> bool:
@@ -91,6 +95,10 @@ def validate(data: dict[str, Any]) -> Manifest:
     for entry in perms:
         _validate_perm_entry(entry)
 
+    # Facies bundles: well-formed id, recorded lineage, and a state key of their own. An
+    # ordinary module (no marker, no block) is untouched and returns None here.
+    facies_block = facies_.validate_manifest(data)
+
     return Manifest(
         module_id=data["module_id"],
         version=str(data["version"]),
@@ -100,6 +108,7 @@ def validate(data: dict[str, Any]) -> Manifest:
         required_permissions=perms,
         supports_destroy=bool(data.get("supports_destroy", False)),
         raw=data,
+        facies=facies_block,
     )
 
 

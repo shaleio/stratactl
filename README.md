@@ -48,6 +48,11 @@ stratactl install iceberg-explorer --source stratahq --env dev
    updates the registry.
 6. CLI streams CloudWatch logs to the terminal until the build is terminal.
 
+A bundle that ships external HTML blocks (`blocks/<block>/block.json`) gets two more steps:
+the runner validates them before planning and, after a successful apply, publishes each block
+version to the customer's own bucket and block registry — files first, then the registry row.
+`stratactl blocks validate <dir>` runs the same checks offline; see `strata/blocks.py`.
+
 `uninstall` runs `tofu destroy` from the cached bundle for the installed version;
 `update` applies a new version against the same state; `list`/`logs` read the
 registries.

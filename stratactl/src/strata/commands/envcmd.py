@@ -154,6 +154,8 @@ def add_planguard_parser(sub) -> None:
                         help="Fail if a tofu/terraform plan destroys or replaces protected infrastructure.")
     pg.add_argument("plan_json", help="Output of `tofu show -json plan.bin` (or terraform show -json).")
     pg.add_argument("--allow-replace", action="store_true", help="Report, but don't fail.")
+    pg.add_argument("--manifest", help="The bundle's stratabi-module.json. For a Facies bundle, also fail if the "
+                                       "plan touches anything outside the Facies boundary (same check as the runner).")
 
 
 def run_planguard(settings, args) -> int:
@@ -167,4 +169,27 @@ def run_planguard(settings, args) -> int:
         print("plan guard: --allow-replace given; the plan destroys/replaces:\n" + planguard.format_report(hits))
     else:
         print("plan guard: OK — no protected resources destroyed or replaced")
+
+    # Bring-your-own CI/CD gets the same Facies boundary the StrataCI runner enforces, so a
+    # pipeline cannot be a way around it. --allow-replace does not relax this check.
+    manifest_path = getattr(args, "manifest", None)
+    if manifest_path:
+        import json
+        from pathlib import Path
+
+        from strata import facies
+        from strata.artifacts import manifest as manifest_
+
+        m = manifest_.load_and_validate(Path(manifest_path).expanduser())
+        if m.facies:
+            with open(args.plan_json, encoding="utf-8") as fh:
+                plan = json.load(fh)
+            try:
+                facies.check_plan(plan, m.facies)
+            except RuntimeError as exc:
+                raise StrataError(str(exc)) from exc
+            print(f"facies guard: OK — every planned change is inside the boundary of {m.module_id} "
+                  f"(state key {m.state_key})")
+        else:
+            print(f"facies guard: {m.module_id} is not a Facies bundle; nothing further to check")
     return 0
