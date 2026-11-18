@@ -287,6 +287,35 @@ def _wait_for_service(session, outputs: dict) -> None:
           flush=True)
 
 
+def check_expected_module(manifest_module_id: str, expected: str | None) -> None:
+    """A job that names the one module it may deploy (STRATA_EXPECT_MODULE, set by `stratactl dev
+    install`) refuses a bundle that is anything else - so a --source pointing at another module's
+    bundle is not deployed and recorded as the Developer Edition data plane."""
+    if expected and manifest_module_id != expected:
+        raise RuntimeError(f"this job installs '{expected}', but the bundle is '{manifest_module_id}'. "
+                           "Nothing was deployed. Point --source at a bundle of that module.")
+
+
+def check_binding(m, account: str, digest_hex: str, binding: str | None, public_key: str | None,
+                  action: str) -> bool:
+    """StrataHQ's account binding of the bundle (entitlement `binding`). With the binding key
+    pinned: a binding that is present must be for THIS account, this bundle and this
+    manifest; and a bundle StrataHQ published as licensed (manifest `"license": "stratahq"`) must
+    carry one - so a licensed bundle copied to another account is refused instead of installing.
+    Teardown never needs one (destroy is always permitted). Returns True when a binding verified."""
+    if action not in ("install", "update") or not public_key:
+        return False
+    if binding:
+        bundle.verify_binding(account, m.module_id, m.version, digest_hex, binding, public_key)
+        return True
+    if m.licensed:
+        raise RuntimeError(
+            f"{m.module_id} {m.version} is licensed through StrataHQ and carries no binding to account "
+            f"{account}, so it is not installed here. Install it with --source stratahq from this "
+            "account (StrataHQ binds it to the account that is entitled to it).")
+    return False
+
+
 def main() -> int:
     action = _env("STRATA_ACTION", required=True)
     module_id = _env("STRATA_MODULE", required=True)
@@ -357,6 +386,10 @@ def main() -> int:
 
         # 4. validate manifest
         m = manifest_.load_and_validate(workdir / "stratabi-module.json")
+        check_expected_module(m.module_id, os.environ.get("STRATA_EXPECT_MODULE"))
+        binding = os.environ.get("STRATA_ARTIFACT_BINDING") or None
+        if check_binding(m, real_account, actual, binding, os.environ.get("STRATA_HQ_BINDING_PUBKEY"), action):
+            print(f"runner: bundle bound to account {real_account} by StrataHQ (verified)", flush=True)
         state_key = os.environ.get("STRATA_STATE_KEY") or m.state_key
         tofu_dir = workdir / "tofu"
 
@@ -510,9 +543,10 @@ def main() -> int:
                 from strata import facies as facies_
                 facies_record = facies_.record(m.facies, existing_install)
             installs.upsert(session, install_table, module_id=module_id, version=version,
-                            state_key=state_key, outputs=outputs, job_id=job_id,
+                            state_key=state_key, outputs=sensitive.redact_outputs(outputs), job_id=job_id,
                             delivery=m.delivery, bundle_uri=bundle_uri,
-                            sha256=actual, signature=signature, facies=facies_record)
+                            sha256=actual, signature=signature, facies=facies_record,
+                            binding=binding)
 
             # Post-apply health gate (E13): "apply SUCCEEDED" is not "the app is running".
             # When the module exposes an ECS service, wait for it to stabilize and surface

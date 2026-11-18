@@ -49,7 +49,7 @@ class _Base(unittest.TestCase):
         # Patch the session helpers so no AWS is touched; account is "verified".
         self._p = [
             mock.patch.object(entitlement.aws_session, "make_session", return_value=object()),
-            mock.patch.object(entitlement.aws_session, "account_id", return_value="063876841308"),
+            mock.patch.object(entitlement.aws_session, "account_id", return_value="123456789012"),
             # Guard: if any code path tried to launch the CodeBuild runner, this would fire.
             mock.patch("strata.runner.launcher.for_settings", side_effect=AssertionError("CodeBuild launched!")),
         ]

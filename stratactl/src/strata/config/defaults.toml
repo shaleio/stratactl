@@ -15,6 +15,14 @@ auth            = "license_token"   # how the CLI authenticates to the entitleme
 # Optional: a stable CDN URL serving the StrataHQ discovery doc. If set, the CLI
 # resolves endpoint/bucket from it (so HQ can migrate without a client update).
 discovery_url   = ""
+# StrataHQ's bundle-signing PUBLIC key (base64 DER; public, safe to ship). With it set, every
+# StrataHQ bundle must carry a valid signature: the runner refuses unsigned or tampered ones.
+# Source: the signing key StrataHQ publishes (PEM -> base64 DER).
+public_key      = ""
+# StrataHQ's account-binding PUBLIC key (base64 DER; public). With it set, the runner checks that
+# a bundle StrataHQ served was issued to the installing account, and refuses a StrataHQ-licensed
+# bundle (manifest "license": "stratahq") that carries no binding for that account.
+binding_public_key = ""
 
 [defaults]
 source = "stratahq"                 # default install source; override with --source

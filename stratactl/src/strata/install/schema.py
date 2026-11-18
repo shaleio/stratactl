@@ -116,6 +116,16 @@ STRATABI_SCHEMA = InstallSchema(
               tfvar="acm_certificate_arn", default="", validator="acm_arn",
               when=("enable_https", True)),
 
+        # sign-in at the load balancer (StrataBI is not an identity provider: this wires yours)
+        Field("tls", "alb_sign_in", "Sign users in at the load balancer?",
+              tfvar="alb_sign_in", type="enum", choices=["none", "cognito", "oidc"], default="none",
+              when=("enable_https", True),
+              help="none = no sign-in here (a proxy in front, or open). cognito = this platform's own Cognito "
+                   "pool (SAML / OIDC providers can federate into it). oidc = a third-party OIDC provider "
+                   "(Okta, Entra ID, ...), set up by hand: supply TF_VAR_alb_oidc from your own pipeline - the "
+                   "wizard never collects its client secret. In AWS GovCloud only oidc is available "
+                   "(no load balancer Cognito sign-in there). See the StrataBI sign-in guide at shaleio.com/docs."),
+
         # features
         Field("features", "enable_rbac", "Enable role-based access control (deny-by-default)?",
               tfvar="enable_rbac", type="bool", default=False),

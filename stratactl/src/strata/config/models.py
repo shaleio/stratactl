@@ -14,6 +14,7 @@ class HQConfig:
     auth: str = "license_token"
     token: Optional[str] = None  # resolved from env/file/SSM, never from defaults.toml
     public_key: Optional[str] = None  # base64-DER signing public key (Decision C, offline verify)
+    binding_public_key: Optional[str] = None  # base64-DER account-binding public key (StrataHQ binding.tf)
     require_signature: bool = False   # enforce bundle signature verification in the runner
     discovery_url: str = ""           # stable CDN URL of the StrataHQ discovery doc (migration-resilient)
 

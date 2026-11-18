@@ -142,6 +142,7 @@ _ENV_MAP = {
     "STRATA_HQ_AUTH": ("hq", "auth"),
     "STRATA_HQ_TOKEN": ("hq", "token"),
     "STRATA_HQ_PUBKEY": ("hq", "public_key"),
+    "STRATA_HQ_BINDING_PUBKEY": ("hq", "binding_public_key"),
     "STRATA_REQUIRE_SIGNATURE": ("hq", "require_signature"),
     "STRATA_SOURCE": ("source",),
     "STRATA_PROFILE": ("profile",),

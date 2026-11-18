@@ -57,26 +57,21 @@ version to the customer's own bucket and block registry — files first, then th
 `update` applies a new version against the same state; `list`/`logs` read the
 registries.
 
-## Quickstart (dev)
+## Quickstart
 
 ```bash
-# 1. StrataHQ (Shaleio account) — once
-cd stratahq/infra && tofu init && tofu apply
-python ../seed/seed.py --table "$(tofu output -raw entitlements_table)" \
-                       --file ../seed/entitlements.example.json
+# 1. StrataCI execution plane (your AWS account) — once per account
+stratactl bootstrap --profile <aws-profile> --region <aws-region>
 
-# 2. StrataCI execution plane (customer account) — once per account
-cd ../../strataci-runner/infra && tofu init && tofu apply
-#   attach the operator policy to yourself; paste `stratactl_customer_config`
-#   into ~/.stratactl/config.toml
-
-# 3. StrataCTL (operator laptop)
-cd ../../stratactl && pip install -e .
-export STRATA_HQ_TOKEN=...        # the raw token you seeded in step 1
-stratactl init                    # show resolved config + expected resources
-stratactl install iceberg-explorer --source stratahq --env dev
+# 2. Install
+stratactl init                                            # show resolved config + expected resources
+stratactl install <module> --source stratahq --env dev    # a licensed module (STRATA_HQ_TOKEN set)
+stratactl dev install                                     # StrataBI Developer Edition (no StrataHQ)
 stratactl list
 ```
+
+Working on StrataCTL itself: `cd stratactl && pip install -e . && python -m pytest`. The tests
+need no AWS account and no StrataHQ.
 
 ## ForgeWorks AWS demo
 

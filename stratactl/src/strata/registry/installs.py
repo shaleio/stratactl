@@ -28,7 +28,7 @@ def upsert(session, table_name: str, *, module_id: str, version: str, state_key:
            job_id: Optional[str] = None, previous_version: Optional[str] = None,
            delivery: str = "local", bundle_uri: Optional[str] = None,
            sha256: Optional[str] = None, signature: Optional[str] = None,
-           facies: Optional[dict] = None) -> None:
+           facies: Optional[dict] = None, binding: Optional[str] = None) -> None:
     item: dict[str, Any] = {
         "module_id": module_id,
         "version": version,
@@ -48,6 +48,10 @@ def upsert(session, table_name: str, *, module_id: str, version: str, state_key:
         item["sha256"] = sha256
     if signature:
         item["signature"] = signature
+    if binding:
+        # StrataHQ's statement that this bundle was issued to this account; lets a later
+        # reinstall of the same version from the cached bundle prove it again, offline.
+        item["binding"] = binding
     if job_id:
         item["last_job"] = job_id
     if previous_version:

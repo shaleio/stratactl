@@ -147,7 +147,7 @@ resource "aws_iam_role_policy" "runner" {
         Sid    = "StrataCITables",
         Effect = "Allow",
         Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem",
-          "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:Scan"],
+        "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:Scan"],
         Resource = [
           aws_dynamodb_table.install_registry.arn,
           aws_dynamodb_table.jobs.arn,
@@ -219,6 +219,37 @@ resource "aws_iam_role_policy" "deploy" {
           "elasticfilesystem:*", "servicediscovery:*", "route53:*"
         ],
         Resource = "*"
+      },
+      {
+        # No module needs these, and each turns "can install a module" into "owns the account":
+        # IAM users and long-lived keys, account-wide IAM settings and identity providers, and
+        # assuming other roles (an admin role that trusts the account would otherwise be one
+        # sts:AssumeRole away). Modules create roles for their own services; that stays allowed.
+        Sid    = "NeverNeededByModules",
+        Effect = "Deny",
+        Action = [
+          "iam:CreateUser", "iam:CreateAccessKey", "iam:UpdateAccessKey", "iam:CreateLoginProfile",
+          "iam:UpdateLoginProfile", "iam:AttachUserPolicy", "iam:PutUserPolicy", "iam:AddUserToGroup",
+          "iam:CreateServiceSpecificCredential", "iam:UploadSSHPublicKey", "iam:UploadSigningCertificate",
+          "iam:UpdateAccountPasswordPolicy", "iam:DeleteAccountPasswordPolicy",
+          "iam:CreateOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint",
+          "iam:AddClientIDToOpenIDConnectProvider", "iam:CreateSAMLProvider", "iam:UpdateSAMLProvider",
+          "sts:AssumeRole", "sts:AssumeRoleWithSAML", "sts:AssumeRoleWithWebIdentity", "sts:GetFederationToken"
+        ],
+        Resource = "*"
+      },
+      {
+        # StrataCI is not a module: a module's OpenTofu can never widen, re-trust or remove the
+        # roles and policy that run it.
+        Sid    = "StrataCIIsNotAModule",
+        Effect = "Deny",
+        Action = [
+          "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:DeleteRolePolicy",
+          "iam:UpdateAssumeRolePolicy", "iam:DeleteRole", "iam:PutRolePermissionsBoundary",
+          "iam:DeleteRolePermissionsBoundary", "iam:TagRole", "iam:UntagRole",
+          "iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion"
+        ],
+        Resource = [aws_iam_role.deploy.arn, aws_iam_role.runner.arn, aws_iam_policy.operator.arn]
       }
     ]
   })
@@ -237,9 +268,9 @@ resource "aws_codebuild_project" "runner" {
   }
 
   environment {
-    type            = "LINUX_CONTAINER"
-    image           = var.runner_image
-    compute_type    = var.runner_compute_type
+    type         = "LINUX_CONTAINER"
+    image        = var.runner_image
+    compute_type = var.runner_compute_type
     # Required for the platform install to build the StrataBI image in-account and push it
     # to the customer's ECR (E12). Docker-in-Docker needs a privileged CodeBuild container.
     privileged_mode = true

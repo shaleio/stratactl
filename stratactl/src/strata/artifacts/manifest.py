@@ -51,6 +51,12 @@ class Manifest:
     facies: Optional[dict[str, Any]] = None
 
     @property
+    def licensed(self) -> bool:
+        """True for a bundle StrataHQ published as licensed (publish_module.sh stamps it): it may
+        only be installed with StrataHQ's account binding for the installing account."""
+        return self.raw.get("license") == "stratahq"
+
+    @property
     def permissions_are_scoped(self) -> bool:
         """True when every permission entry is structured (service/actions/resources)."""
         if not self.required_permissions:

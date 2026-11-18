@@ -52,6 +52,7 @@ def run_dev(settings, args) -> int:
             env_name=getattr(args, "env", None) or "dev",
             reconfigure=getattr(args, "reconfigure", False),
             allow_replace=getattr(args, "allow_replace", False),
+            expect_module=DEV_MODULE,
         )
     # Otherwise `source` is a source KIND: customer_s3 (default — your own bucket at
     # the conventional key), or public / stratahq.
@@ -64,4 +65,5 @@ def run_dev(settings, args) -> int:
         env_name=getattr(args, "env", None) or "dev",
         reconfigure=getattr(args, "reconfigure", False),
         allow_replace=getattr(args, "allow_replace", False),
+        expect_module=DEV_MODULE,
     )

@@ -22,6 +22,18 @@ def _truthy(v) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
 
 
+def signature_required(settings, source_kind: str) -> bool:
+    """Whether the runner must refuse a bundle without a valid signature. Always when
+    require_signature is set; and for StrataHQ bundles as soon as StrataHQ's signing key is
+    pinned (packaged defaults, local config, SSM or STRATA_HQ_PUBKEY) - StrataHQ signs every
+    bundle it publishes. STRATA_ALLOW_UNSIGNED=1 is the explicit escape hatch."""
+    if _truthy(os.getenv("STRATA_ALLOW_UNSIGNED", "")):
+        return False
+    if _truthy(settings.hq.require_signature):
+        return True
+    return source_kind == KIND_STRATAHQ and bool(settings.hq.public_key)
+
+
 def _resolve_tfvars(module_id: str) -> dict:
     """Render the customer's `strata init` values (from strata.yaml) as a JSON-able
     tfvars dict for the runner. Returns {} if nothing is configured. Never fatal —
@@ -145,10 +157,24 @@ def _prepare_tfvars(sess, bucket: str, *, action: str, module_id: str, env_name:
         preflight(env_cfg)
 
 
+def _recorded_binding(sess, settings, module_id: str, version: str) -> Optional[str]:
+    """The StrataHQ binding recorded when this account installed `version` of the module, if any."""
+    try:
+        rec = installs.get(sess, settings.customer.install_table, module_id)
+    except Exception:  # noqa: BLE001 - no record to reuse
+        return None
+    if rec and str(rec.get("version")) == str(version):
+        return rec.get("binding")
+    return None
+
+
 def launch(settings: Settings, *, action: str, module_spec: str, version: str,
            cli_source: Optional[str] = None, module_id_override: Optional[str] = None,
            assume_yes: bool = False, env_name: str = "dev", reconfigure: bool = False,
-           allow_replace: bool = False) -> int:
+           allow_replace: bool = False, expect_module: Optional[str] = None) -> int:
+    """expect_module: the only manifest module_id this install may deploy (the runner refuses any
+    other bundle). `stratactl dev install` sets it, so an arbitrary --source cannot be deployed
+    and recorded as the Developer Edition data plane."""
     sess = aws_session.make_session(settings)
     account = aws_session.account_id(sess)
     bucket = settings.resolved_bucket(account)
@@ -210,6 +236,8 @@ def launch(settings: Settings, *, action: str, module_spec: str, version: str,
             artifact_env["STRATA_ARTIFACT_SHA256"] = ent.sha256
         if ent.signature:
             artifact_env["STRATA_ARTIFACT_SIGNATURE"] = ent.signature
+        if ent.binding:
+            artifact_env["STRATA_ARTIFACT_BINDING"] = ent.binding
         version = ent.version
         print(f"entitled: {module_id}@{version} (StrataHQ)")
     elif src.kind == KIND_PUBLIC:
@@ -227,6 +255,11 @@ def launch(settings: Settings, *, action: str, module_spec: str, version: str,
         artifact_env = {"STRATA_ARTIFACT_S3": uri}
         if src.sha256:
             artifact_env["STRATA_ARTIFACT_SHA256"] = src.sha256
+        # Reinstalling a version this account was entitled to, from its cached bundle: StrataHQ's
+        # binding was recorded with the install, and the runner checks it again offline.
+        binding = _recorded_binding(sess, settings, module_id, version)
+        if binding:
+            artifact_env["STRATA_ARTIFACT_BINDING"] = binding
 
     # Configuration for the ephemeral runner (install/update; destroy reuses what's stored).
     if action in ("install", "update"):
@@ -254,6 +287,8 @@ def launch(settings: Settings, *, action: str, module_spec: str, version: str,
     }
     if allow_replace:
         env["STRATA_ALLOW_REPLACE"] = "1"
+    if expect_module:
+        env["STRATA_EXPECT_MODULE"] = expect_module
 
     # The runner must have the `strata` package to execute the job. On a standard
     # CodeBuild image it isn't present, so tell the buildspec how to install it
@@ -269,8 +304,17 @@ def launch(settings: Settings, *, action: str, module_spec: str, version: str,
     # Bundle-signing config (Decision C). Verification is offline in the runner.
     if settings.hq.public_key:
         env["STRATA_HQ_PUBKEY"] = settings.hq.public_key
-    if _truthy(settings.hq.require_signature):
+    # Account binding (StrataHQ binding.tf): with this key pinned, the runner checks that a
+    # bundle was issued to this account, and refuses a StrataHQ-licensed bundle that was not.
+    if getattr(settings.hq, "binding_public_key", None):
+        env["STRATA_HQ_BINDING_PUBKEY"] = settings.hq.binding_public_key
+    if signature_required(settings, src.kind):
         env["STRATA_REQUIRE_SIGNATURE"] = "1"
+        if not artifact_env.get("STRATA_ARTIFACT_SIGNATURE"):
+            raise StrataError(
+                f"{module_id}@{version} has no signature, and this deployment requires signed bundles "
+                "(StrataHQ's signing key is pinned). Nothing was launched. If this is expected, re-run "
+                "with STRATA_ALLOW_UNSIGNED=1.")
 
     runner = launcher.for_settings(settings)
     handle = runner.start(sess, job_id=job.job_id, env=env)

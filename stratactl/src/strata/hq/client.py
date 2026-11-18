@@ -34,6 +34,7 @@ class EntitlementResult:
     artifact_url: Optional[str] = None   # short-lived presigned GET URL
     sha256: Optional[str] = None         # expected bundle hash
     signature: Optional[str] = None      # KMS signature over the sha256 (base64)
+    binding: Optional[str] = None        # StrataHQ's signed account binding of this bundle (base64)
     expires_at: Optional[str] = None
     reason: Optional[str] = None
 
@@ -131,6 +132,7 @@ def check_entitlement(hq: HQConfig, customer_id: str, module_id: str,
         artifact_url=resp_body.get("artifact_url"),
         sha256=resp_body.get("sha256"),
         signature=resp_body.get("signature"),
+        binding=resp_body.get("binding"),
         expires_at=resp_body.get("expires_at"),
         reason=resp_body.get("reason"),
     )

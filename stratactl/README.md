@@ -51,17 +51,19 @@ stratactl update <module> --to <version>
 stratactl uninstall <module>              # runs the module's tofu destroy (always available)
 stratactl list                            # what's installed + delivery mode
 stratactl logs <job-id>                   # tail/replay a runner build
-stratactl dashboards push <file>          # validate + upload a dashboard to analyst/dashboards/
-stratactl dashboards pull|list|diff       # dashboards-as-code: git-sync the registered set
+stratactl dashboards push <file>          # validate + upload a dashboard (StrataBI Enterprise)
+stratactl dashboards pull|list|diff       # dashboards-as-code: git-sync the registered set (Enterprise)
 ```
 
 `--source stratahq` (default) fetches a signed bundle from Shaleio's control plane;
 `--source customer_s3` installs from your own bucket (offline / air-gapped).
 
-`dashboards` resolves the system bucket + git-registry table from the recorded
-`dev install` (no manual config). A plain `push <file>` needs only the bucket and
-validates against the packaged schema; the git-sync flow (`--new`/`pull`/`diff`) uses
-the registry for version control.
+`dashboards` works against a StrataBI Enterprise deployment: set its system bucket and git
+registry table (`[dashboards]` in config, or `STRATA_DASH_BUCKET` / `STRATA_DASH_GIT_TABLE`). A
+plain `push <file>` needs only the bucket and validates against the packaged schema; the git-sync
+flow (`--new`/`pull`/`diff`) uses the registry for version control. Git-registered dashboards are
+an Enterprise feature: a Developer Edition data plane is refused — there, keep dashboard JSON in
+your own repository and upload it with `stratabi dashboards push`.
 
 ## End-to-end: deploy StrataBI Enterprise
 

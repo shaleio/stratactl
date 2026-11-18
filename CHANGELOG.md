@@ -5,6 +5,46 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+- **Signed bundles by default once StrataHQ's key is pinned.** With `public_key` set (packaged
+  defaults, local config, SSM or `STRATA_HQ_PUBKEY`), every StrataHQ bundle must carry a valid
+  signature: the CLI refuses an unsigned entitlement before launching, and the runner refuses one
+  that does not verify. `require_signature` extends it to customer-built bundles;
+  `STRATA_ALLOW_UNSIGNED=1` is the explicit escape hatch. `defaults.toml` has the slot for the key.
+- **StrataCI deploy role: explicit denies** for what no module needs — IAM users and access keys,
+  account password policy, IAM identity providers, assuming other roles — and for any change to
+  StrataCI's own roles and operator policy. Re-run `stratactl bootstrap` to apply.
+
+- **StrataBI installer: sign-in at the load balancer.** With HTTPS on, `stratactl init` asks
+  *Sign users in at the load balancer?* — `none`, `cognito` (the platform's own pool; SAML / OIDC
+  providers federate into it) or `oidc` (a third-party provider, set up by hand from the operator's
+  pipeline — the wizard never collects its client secret).
+- **Sensitive tofu outputs are never stored or shown.** The runner kept a module's
+  `tofu output -json` in the install registry verbatim, so an output the module marks `sensitive`
+  (a token, a client secret) sat there in plaintext and `stratactl dev outputs` printed it. Those
+  values are now masked before the record is written; everything the CLI reads back (bucket and
+  table names, the `.env` preview) is unchanged.
+- **`stratactl dev install` deploys only the Developer Edition.** It now names the module the
+  runner may deploy (`STRATA_EXPECT_MODULE=stratabi_dev`) and the runner refuses any other bundle,
+  so a `--source` pointing at another module's bundle is no longer deployed and recorded as the
+  dev data plane.
+- **`stratactl dashboards` is for StrataBI Enterprise deployments.** Git-registered dashboards
+  (dashboards-as-code) are an Enterprise feature: the command no longer picks its bucket and
+  registry table up from a Developer Edition install, and refuses a Developer Edition data plane
+  (it points to `stratabi dashboards push` instead). It reads the bucket, git registry and pinned
+  tables from this account's StrataBI Enterprise install (StrataBI 1.8+ records them); explicit
+  `[dashboards]` / `STRATA_DASH_*` settings still win.
+- **Account-bound bundles.** StrataHQ now signs, with every entitlement, that the bundle (sha256,
+  module, version) was issued to the requesting AWS account (`binding`). With StrataHQ's binding
+  key pinned (`[hq] binding_public_key`, or `STRATA_HQ_BINDING_PUBKEY`), the runner checks it
+  against the account it actually runs in, and refuses a StrataHQ-licensed bundle (manifest
+  `"license": "stratahq"`, stamped at publish) that carries no binding for that account, so a
+  licensed bundle copied into another account no longer installs. A reinstall from the cached
+  bundle reuses the binding recorded with the install; teardown never needs one. Nothing changes
+  until the key is pinned (`defaults.toml` has the slot, empty).
+- README: the quickstart is the customer one (`bootstrap` → `init` → `install`); StrataHQ's own
+  stand-up is not part of this repository. The signing-key slot and the sign-in question no longer
+  point at internal StrataHQ / StrataBI material.
+
 Facies — installing a module as an independently stratified deployment — and the StrataCI
 permissions a hosted-application module (StrataDev) needs. Ordinary module installs are unchanged:
 none of this applies unless a bundle declares itself a Facies.

@@ -124,6 +124,45 @@ def verify_signature(digest_hex: str, signature_b64: str, public_key_b64der: str
         raise ArtifactError(f"bundle signature verification failed: {exc}") from exc
 
 
+BINDING_PREFIX = "stratahq-binding/v1"
+
+
+def binding_message(account: str, module_id: str, version: str, sha256: str) -> bytes:
+    """What StrataHQ signs to bind a bundle to an AWS account. A contract with StrataHQ
+    (lambda/entitlement/_binding.py); both sides pin it with the same test vector."""
+    return "\n".join([
+        BINDING_PREFIX,
+        f"account={account}",
+        f"module={module_id}",
+        f"version={version}",
+        f"sha256={sha256.lower()}",
+    ]).encode("utf-8")
+
+
+def verify_binding(account: str, module_id: str, version: str, digest_hex: str,
+                   binding_b64: str, public_key_b64der: str) -> None:
+    """Offline verify StrataHQ's account binding: this bundle (digest, module, version) was issued
+    to `account`. Raises ArtifactError when it was not (another account, another bundle) or the
+    binding is malformed."""
+    import base64
+
+    try:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.serialization import load_der_public_key
+    except ModuleNotFoundError as exc:  # pragma: no cover
+        raise ArtifactError("binding verification requires the 'cryptography' package") from exc
+
+    try:
+        pub = load_der_public_key(base64.b64decode(public_key_b64der))
+        pub.verify(base64.b64decode(binding_b64),
+                   binding_message(account, module_id, version, digest_hex),
+                   ec.ECDSA(hashes.SHA256()))
+    except Exception as exc:
+        raise ArtifactError(f"this bundle was not issued to account {account} "
+                            f"({module_id} {version}): {type(exc).__name__}") from exc
+
+
 def cache_to_customer_s3(s3_client, bucket: str, module_id: str, version: str,
                          zip_path: Path) -> str:
     """Store the verified bundle so uninstall/update work without StrataHQ."""

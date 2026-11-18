@@ -128,7 +128,7 @@ def _build_parser() -> argparse.ArgumentParser:
     fb.add_argument("--metadata", help="Optional path to write a verification receipt (no presigned URL).")
 
     # dashboards: git <-> S3 sync for git-registered StrataBI dashboards
-    dboards = sub.add_parser("dashboards", help="Sync git-registered dashboards with S3.")
+    dboards = sub.add_parser("dashboards", help="Sync git-registered dashboards with S3 (StrataBI Enterprise).")
     dsub = dboards.add_subparsers(dest="dash_action", required=True)
     dpull = dsub.add_parser("pull", help="Download the git-registered dashboards into the local dir.")
     dsub.add_parser("list", help="List the git-registered dashboards.")

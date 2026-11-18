@@ -47,3 +47,19 @@ def redact_text(text: str, secrets: list[str] | None = None) -> str:
 def redact_env(env: dict[str, str]) -> dict[str, str]:
     """A copy of ``env`` safe to log: sensitive keys masked."""
     return {k: (MASK if (k in SENSITIVE_ENV and v) else v) for k, v in env.items()}
+
+
+def redact_outputs(outputs: dict | None) -> dict:
+    """A module's `tofu output -json` as it may be stored and shown: the value of every output the
+    module marks ``sensitive`` (a password, a client secret, a token) replaced by the mask.
+
+    The install registry keeps the last outputs so `dev outputs`, `dev configure-local`,
+    `dashboards` and the block installer can read bucket and table names later; none of them needs
+    a secret, and the registry and the CLI's output are not places a secret may live."""
+    safe = {}
+    for key, value in (outputs or {}).items():
+        if isinstance(value, dict) and value.get("sensitive"):
+            safe[key] = {**value, "value": MASK}
+        else:
+            safe[key] = value
+    return safe

@@ -1,6 +1,14 @@
 """`stratactl dashboards <pull|push|list|diff>` — git <-> S3 sync for the
-git-registered StrataBI dashboards. Direct S3/DynamoDB with operator creds (no
-runner needed). See strata.dashboards.sync."""
+git-registered dashboards of a StrataBI Enterprise deployment (dashboards-as-code is an
+Enterprise feature). Direct S3/DynamoDB with operator creds (no runner needed). See
+strata.dashboards.sync.
+
+The target is this account's StrataBI Enterprise install: its bucket and tables are read from
+the install record's outputs (system_bucket, dashboard_git_registry_table,
+dashboard_pinned_table). Explicit settings win ([dashboards] bucket / git_registry_table /
+pinned_table, or STRATA_DASH_BUCKET / STRATA_DASH_GIT_TABLE). A Developer Edition data plane is
+refused: there, dashboard JSON lives in your own repository and `stratabi dashboards push`
+uploads it."""
 
 from __future__ import annotations
 
@@ -10,48 +18,71 @@ from strata.aws import session as aws_session
 from strata.dashboards import sync
 from strata.errors import ConfigError
 
+DEV_EDITION_ADVICE = ("Git-registered dashboards are a StrataBI Enterprise feature. For the Developer "
+                      "Edition, keep dashboard JSON in your own repository and upload it with "
+                      "`stratabi dashboards push <file>`.")
 
-def _resolve_from_install(settings, d):
-    """Fill dashboards.bucket / git_registry_table from the recorded StrataBI Dev
-    install's tofu outputs (system_bucket, git_registry_table), so `dashboards`
-    is zero-config after `stratactl dev install`. Best-effort — any failure leaves
-    the explicit config untouched."""
-    if d.bucket and d.git_registry_table:
-        return d
+
+def _output(record, key: str) -> str:
+    value = ((record or {}).get("outputs") or {}).get(key)
+    return str((value.get("value") if isinstance(value, dict) else value) or "")
+
+
+def _dev_edition_bucket(settings) -> str:
+    """The system bucket of this account's Developer Edition data plane, or "" when there is none
+    (or it cannot be read)."""
     try:
         from strata.commands.dev import _record
         _, rec = _record(settings)
     except Exception:
-        rec = None
-    outputs = (rec or {}).get("outputs") or {}
+        return ""
+    return _output(rec, "system_bucket")
 
-    def _out(key):
-        v = outputs.get(key)
-        return (v.get("value") if isinstance(v, dict) else v) or ""
 
-    if not d.bucket:
-        d.bucket = _out("system_bucket")
-    if not d.git_registry_table:
-        d.git_registry_table = _out("git_registry_table")
+def _enterprise_record(settings):
+    """This account's StrataBI Enterprise install record, or None (not installed, removed, or the
+    registry cannot be read)."""
+    try:
+        from strata.commands.platform import ENTERPRISE_MODULE
+        from strata.registry import installs
+        rec = installs.get(aws_session.make_session(settings), settings.customer.install_table,
+                           ENTERPRISE_MODULE)
+    except Exception:
+        return None
+    return rec if rec and rec.get("status") != installs.REMOVED else None
+
+
+def _from_enterprise_install(settings, d):
+    """Fill whatever is not configured from the Enterprise install's outputs (StrataBI 1.8+)."""
+    if d.bucket and d.git_registry_table and d.pinned_table:
+        return d
+    rec = _enterprise_record(settings)
+    if rec:
+        d.bucket = d.bucket or _output(rec, "system_bucket")
+        d.git_registry_table = d.git_registry_table or _output(rec, "dashboard_git_registry_table")
+        d.pinned_table = d.pinned_table or _output(rec, "dashboard_pinned_table")
     return d
 
 
 def _cfg(settings, *, need_registry: bool):
-    d = _resolve_from_install(settings, settings.dashboards)
+    d = _from_enterprise_install(settings, settings.dashboards)
     if not d.bucket:
-        raise ConfigError(
-            "Could not resolve the dashboards bucket.\n"
-            "  fix: run `stratactl dev install` first (it's read from the tofu outputs),\n"
-            "       or set it explicitly (STRATA_DASH_BUCKET / [dashboards] bucket)."
-        )
+        raise ConfigError("\n".join([
+            "No StrataBI Enterprise deployment found for dashboard sync.",
+            "  fix: run it against the account where StrataBI Enterprise is installed (1.8+ records",
+            "       its bucket and tables), or set its system bucket (STRATA_DASH_BUCKET /",
+            "       [dashboards] bucket) and git registry table (STRATA_DASH_GIT_TABLE).",
+            f"  {DEV_EDITION_ADVICE}",
+        ]))
+    if d.bucket == _dev_edition_bucket(settings):
+        raise ConfigError(f"{d.bucket} is a StrataBI Developer Edition data plane. {DEV_EDITION_ADVICE}")
     if need_registry and not d.git_registry_table:
-        raise ConfigError(
-            "This action needs the dashboard git-registry table.\n"
-            "  fix: run `stratactl dev install` (it provisions one), or set "
-            "STRATA_DASH_GIT_TABLE / [dashboards] git_registry_table.\n"
-            "  tip: a plain `dashboards push <file>` (no --new/--git-registered) "
-            "needs only the bucket."
-        )
+        raise ConfigError("\n".join([
+            "This action needs the deployment's dashboard git-registry table.",
+            "  fix: set STRATA_DASH_GIT_TABLE / [dashboards] git_registry_table "
+            "(<name_prefix>-dashboard-git-registry).",
+            "  tip: a plain `dashboards push <file>` (no --new/--git-registered) needs only the bucket.",
+        ]))
     return d
 
 
