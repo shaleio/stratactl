@@ -49,6 +49,9 @@ class Manifest:
     # Set only for a bundle that declares itself a Facies (an independently stratified
     # deployment of another module); see strata.facies. None for every ordinary module.
     facies: Optional[dict[str, Any]] = None
+    # Set only for a sandbox bundle (a temporary Facies with an owner and an expiry, deployed by the
+    # sandbox pipeline); see strata.sandbox.
+    sandbox: Optional[dict[str, Any]] = None
 
     @property
     def licensed(self) -> bool:
@@ -104,6 +107,8 @@ def validate(data: dict[str, Any]) -> Manifest:
     # Facies bundles: well-formed id, recorded lineage, and a state key of their own. An
     # ordinary module (no marker, no block) is untouched and returns None here.
     facies_block = facies_.validate_manifest(data)
+    from strata import sandbox as sandbox_
+    sandbox_block = sandbox_.validate_manifest(data)
 
     return Manifest(
         module_id=data["module_id"],
@@ -115,6 +120,7 @@ def validate(data: dict[str, Any]) -> Manifest:
         supports_destroy=bool(data.get("supports_destroy", False)),
         raw=data,
         facies=facies_block,
+        sandbox=sandbox_block,
     )
 
 

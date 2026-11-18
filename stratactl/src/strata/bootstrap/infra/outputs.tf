@@ -48,3 +48,30 @@ output "stratactl_customer_config" {
     codebuild_project = "${aws_codebuild_project.runner.name}"
   EOT
 }
+
+output "sandbox_modules_enabled" {
+  value = var.sandbox_modules_enabled
+}
+
+output "sandbox_project" {
+  description = "The sandbox pipeline's CodeBuild project (empty when sandboxes are off)."
+  value       = var.sandbox_modules_enabled ? aws_codebuild_project.sandbox[0].name : ""
+}
+
+output "sandbox_table" {
+  value = var.sandbox_modules_enabled ? aws_dynamodb_table.sandbox[0].name : ""
+}
+
+output "sandbox_log_group" {
+  value = var.sandbox_modules_enabled ? aws_cloudwatch_log_group.sandbox[0].name : ""
+}
+
+output "sandbox_boundary_policy_arn" {
+  description = "Every IAM role a sandbox creates must carry this permissions boundary (IAM refuses it otherwise)."
+  value       = var.sandbox_modules_enabled ? aws_iam_policy.sandbox_boundary[0].arn : ""
+}
+
+output "sandbox_launcher_policy_arn" {
+  description = "Attach to what launches sandboxes (StrataDev's gateway task role): start/watch sandbox jobs, stage bundles, read the sandbox registry. Nothing else."
+  value       = var.sandbox_modules_enabled ? aws_iam_policy.sandbox_launcher[0].arn : ""
+}

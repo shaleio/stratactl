@@ -5,6 +5,14 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+- **Sandbox modules** (`strata.sandbox`, `runner/sandbox_runner.py`, bootstrap `sandbox.tf`): a
+  second, opt-in CodeBuild pipeline (`sandbox_modules_enabled`, default off) that deploys and
+  destroys temporary sandboxes — Facies with an owner and an expiry — under their own state prefix
+  (`sandbox/`), a sandbox registry, and an hourly reaper. Its deploy role creates IAM roles only
+  with the sandbox permissions boundary and changes only those; limits come from a config object
+  only the bootstrap writes; the ordinary runner refuses sandbox actions and the sandbox project
+  runs nothing else. `sandbox_launcher_policy_arn` is what a launcher (StrataDev) gets.
+
 - **Signed bundles by default once StrataHQ's key is pinned.** With `public_key` set (packaged
   defaults, local config, SSM or `STRATA_HQ_PUBKEY`), every StrataHQ bundle must carry a valid
   signature: the CLI refuses an unsigned entitlement before launching, and the runner refuses one

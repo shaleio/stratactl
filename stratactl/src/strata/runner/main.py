@@ -318,6 +318,12 @@ def check_binding(m, account: str, digest_hex: str, binding: str | None, public_
 
 def main() -> int:
     action = _env("STRATA_ACTION", required=True)
+    # The sandbox pipeline (strata.sandbox) has its own project and its own actions; neither runs
+    # the other's. sandbox_runner refuses a non-sandbox action on the sandbox project, and a
+    # sandbox action anywhere else.
+    if action.startswith("sandbox_") or os.environ.get("STRATA_SANDBOX_PIPELINE") == "1":
+        from strata.runner import sandbox_runner
+        return sandbox_runner.run(action)
     module_id = _env("STRATA_MODULE", required=True)
     version = _env("STRATA_VERSION", "latest")
     region = _env("STRATA_REGION", "us-east-1")

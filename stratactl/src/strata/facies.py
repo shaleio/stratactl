@@ -177,9 +177,12 @@ def validate_manifest(data: dict[str, Any]) -> Optional[dict[str, Any]]:
     if not origin:
         raise ManifestError("facies.origin_module_id is required")
     key = str(data.get("state_key") or "")
-    if not (key.startswith("facies/") and key.endswith(f"/{module_id}/terraform.tfstate")):
+    # A sandbox (strata.sandbox) is a Facies deployed only by the sandbox pipeline; its state lives
+    # under sandbox/ so it can never collide with, or be mistaken for, a permanent install.
+    prefix = "sandbox/" if isinstance(data.get("sandbox"), dict) else "facies/"
+    if not (key.startswith(prefix) and key.endswith(f"/{module_id}/terraform.tfstate")):
         raise ManifestError(
-            "a Facies must use its own state key (facies/<deployment>/<facies_id>/terraform.tfstate); "
+            f"a Facies must use its own state key ({prefix}<deployment>/<facies_id>/terraform.tfstate); "
             f"got '{key}'")
     namespace = str(block.get("registry_module_id") or module_id)
     if not valid_namespace(module_id, namespace):

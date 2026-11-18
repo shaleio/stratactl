@@ -44,3 +44,30 @@ variable "tofu_version" {
   description = "OpenTofu version the runner installs when not prebaked."
   default     = "1.8.5"
 }
+
+# ---------------------------------------------------------------------------
+# Sandbox modules (strata.sandbox): temporary module deployments for development, deployed and
+# torn down only by their own pipeline. Off unless an administrator turns them on.
+# ---------------------------------------------------------------------------
+variable "sandbox_modules_enabled" {
+  type        = bool
+  description = "Create the sandbox pipeline (a second CodeBuild project with a narrower, permissions-boundary-enforcing deploy role, a sandbox registry and an hourly reaper). Off: nothing is created and no sandbox can be deployed."
+  default     = false
+}
+
+variable "sandbox_max_ttl_hours" {
+  type        = number
+  description = "Longest a sandbox may live before the reaper destroys it (a launcher's request is capped to this)."
+  default     = 24
+
+  validation {
+    condition     = var.sandbox_max_ttl_hours >= 1 && var.sandbox_max_ttl_hours <= 168
+    error_message = "sandbox_max_ttl_hours must be between 1 and 168."
+  }
+}
+
+variable "sandbox_reap_schedule" {
+  type        = string
+  description = "When the reaper looks for expired sandboxes (EventBridge schedule expression)."
+  default     = "rate(1 hour)"
+}
