@@ -5,6 +5,11 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+- **Fixed: the Facies guard judged inline role policies by their own name.** An
+  `aws_iam_role_policy` is named within its role, so the role is its identity: the scaffold's
+  `tile-contract` policy was refused while its (namespaced) role was new, and a policy named for the
+  Facies but aimed at another module's role would have passed. Now: create with a role not yet
+  known is allowed (the role is checked itself); otherwise the role must be the Facies' own.
 - **Fixed: sandbox installs could not read their own state.** The sandbox deploy role is denied
   StrataCI's own bucket and tables (by design), but OpenTofu's state backend ran with it, so
   `tofu init` got 403 on the sandbox state key. The backend now uses the sandbox runner's

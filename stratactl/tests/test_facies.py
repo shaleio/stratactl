@@ -195,6 +195,20 @@ class TestPlanBoundary(unittest.TestCase):
         self.assertEqual([h["address"] for h in facies.plan_violations(plan, self.block)],
                          ["aws_apigatewayv2_stage.s", "aws_apigatewayv2_stage.d"])
 
+    def test_inline_role_policies_belong_to_their_role(self):
+        """An inline policy's own name ("tile-contract") is not its identity: its role is. Seen in the
+        sandbox go-live: the scaffold's tile-contract policy was refused while its role was new."""
+        plan = self.plan(
+            change("aws_iam_role", "fn", ["create"], {"name": f"stratabi-{FID}-hello"}),
+            change("aws_iam_role_policy", "new_role", ["create"], {"name": "tile-contract"}),          # role unknown yet
+            change("aws_iam_role_policy", "own", ["update"], {"name": "tile-contract", "role": f"stratabi-{FID}-hello"},
+                   {"name": "tile-contract", "role": f"stratabi-{FID}-hello"}),
+            change("aws_iam_role_policy", "foreign", ["create"], {"name": f"{FID}-sneaky", "role": "stratabi-stratamail-ui"}),
+            change("aws_iam_role_policy", "unknown", ["delete"], None, {"name": "tile-contract"}),
+        )
+        self.assertEqual([h["address"] for h in facies.plan_violations(plan, self.block)],
+                         ["aws_iam_role_policy.foreign", "aws_iam_role_policy.unknown"])
+
     def test_declared_shared_resources_are_the_only_exception(self):
         shared = "aws_s3_bucket_lifecycle_configuration.sys"
         block = manifest.validate(facies_manifest(facies={

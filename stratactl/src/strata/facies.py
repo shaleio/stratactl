@@ -276,6 +276,13 @@ def _identity_values(rtype: str, body: Optional[dict[str, Any]]) -> list[str]:
     if rtype == "aws_s3_object":
         # Objects in a shared bucket are owned by their key; the bucket is the shared container.
         return [body["key"]] if isinstance(body.get("key"), str) else []
+    if rtype == "aws_iam_role_policy":
+        # An inline policy is named within its role, so the role is its identity (its own name,
+        # e.g. "tile-contract", is not). A role created in the same plan is unknown here: the create
+        # is allowed and the role is checked as its own resource; a change or destroy needs the
+        # role, and it must be the Facies' own.
+        role = body.get("role")
+        return [role] if isinstance(role, str) and role else []
     if rtype == "aws_dynamodb_table_item":
         # A row in a shared table is owned by its key value.
         try:
