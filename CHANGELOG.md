@@ -5,6 +5,8 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+- **Session policies number repeated statement ids.** A module may declare one service twice (e.g.
+  logs: create on its own log groups, describe on `*`); the ids were both `Logs`.
 - **Fixed: the Facies guard judged inline role policies by their own name.** An
   `aws_iam_role_policy` is named within its role, so the role is its identity: the scaffold's
   `tile-contract` policy was refused while its (namespaced) role was new, and a policy named for the

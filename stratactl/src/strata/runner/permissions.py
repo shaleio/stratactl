@@ -59,6 +59,13 @@ def build_session_policy(manifest: Manifest, *, state_bucket: Optional[str] = No
                 "Resource": "*",
             })
 
+    # A module may split one service's grants by resource (e.g. logs: create on its own log groups,
+    # describe on "*"). Statement ids must be unique within a policy, so repeats are numbered.
+    seen: dict[str, int] = {}
+    for st in statements:
+        n = seen[st["Sid"]] = seen.get(st["Sid"], 0) + 1
+        if n > 1:
+            st["Sid"] = f"{st['Sid']}{n}"
     return {"Version": "2012-10-17", "Statement": statements}
 
 

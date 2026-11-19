@@ -19,3 +19,16 @@ def test_deploy_session_carries_the_deploy_credentials():
     assert creds.access_key == "AKIAEXAMPLE" and creds.token == "t" and sess.region_name == "us-east-1"
     base = object()
     assert runner._deploy_session(base, None, "us-east-1") is base
+
+
+def test_session_policy_statement_ids_are_unique():
+    from strata.artifacts import manifest
+    from strata.runner import permissions
+    m = manifest.validate({
+        "module_id": "demo", "version": "0.1.0", "entrypoint": "tofu", "state_key": "demo/module.tfstate",
+        "required_permissions": [
+            {"service": "logs", "actions": ["logs:CreateLogGroup"], "resources": ["arn:aws:logs:*:*:log-group:/aws/lambda/*-demo-*"]},
+            {"service": "logs", "actions": ["logs:DescribeLogGroups"], "resources": ["*"]},
+        ]})
+    sids = [s["Sid"] for s in permissions.build_session_policy(m, state_bucket="b", lock_table="t")["Statement"]]
+    assert len(sids) == len(set(sids)) and "Logs" in sids and "Logs2" in sids
