@@ -5,6 +5,10 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+- **Fixed: the post-install health gate reported healthy rollouts as failed.** It asked ECS with
+  the runner's own role, which has no ECS rights, so the waiter failed on its first call
+  (`did not reach steady state (WaiterError)`, reason unknown) while the service rolled out fine.
+  It now asks with the deploy credentials the install ran with. Found in the sandbox go-live.
 - **`sandbox_strata_pkg`** (bootstrap): the package the sandbox pipeline installs, when it must
   differ from `strata_pkg` — e.g. a pre-release wheel under the bucket's `sandbox/` prefix (the only
   place the sandbox runner can read). Kept separate on purpose: sandbox builds can write there, so

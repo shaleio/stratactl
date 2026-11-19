@@ -558,7 +558,9 @@ def main() -> int:
             # When the module exposes an ECS service, wait for it to stabilize and surface
             # the URL; if it can't start (e.g. a bad/missing image), fail the job with the
             # stopped-task reason instead of reporting success over a dead service.
-            _wait_for_service(session, outputs)
+            # With the deploy credentials tofu used: the runner's own role has no ECS rights,
+            # so asking with it failed on the first call and reported a healthy rollout as failed.
+            _wait_for_service(_deploy_session(session, deploy_env, region), outputs)
 
         elif action in ("uninstall", "destroy"):
             if not m.supports_destroy:
