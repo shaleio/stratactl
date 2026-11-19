@@ -151,6 +151,29 @@ class TestRegistryAndReaper(unittest.TestCase):
             self.assertEqual(sandbox_runner.reap(self.session, cfg), 1)
         self.assertEqual(sandbox.get(self.session, t, "old")["status"], "failed")
 
+    def test_a_sandbox_that_never_deployed_is_destroyed_without_tofu(self):
+        """Its install failed before OpenTofu wrote state (seen 2026-11-19: a refused session policy).
+        Destroying it must not run tofu (which fails the same way) and must free the slot."""
+        t = "strataci_sandbox_modules"
+        s3 = self.session.client("s3")
+        s3.create_bucket(Bucket="strataci-test-state")
+        sandbox.record(self.session, t, FID, status="failed", owner="alex", state_key=KEY, bundle_s3="s3://b/sandbox/x.zip")
+        cfg = {"table": t, "region": "us-east-1", "bucket": "strataci-test-state", "locks": "l", "jobs": "j", "boundary": "", "max_ttl": "24"}
+        m = manifest.validate(sandbox_manifest())
+        ran = []
+        with mock.patch.object(sandbox_runner, "_prepare", lambda *a, **k: (m, a[4], "sha")), \
+                mock.patch.object(sandbox_runner, "_sandbox_vars", lambda *a, **k: None), \
+                mock.patch("strata.runner.main._tofu", lambda args, *a, **k: ran.append(args)), \
+                mock.patch("strata.runner.main._scoped_deploy_env", lambda *a, **k: ran.append("scoped")):
+            sandbox_runner.destroy(self.session, cfg, sandbox.get(self.session, t, FID))
+            self.assertEqual(ran, [])                                            # no state: tofu never ran
+            self.assertEqual(sandbox.get(self.session, t, FID)["status"], "destroyed")
+            s3.put_object(Bucket="strataci-test-state", Key=KEY, Body=b"{}")                       # with state: the normal path
+            with mock.patch.object(sandbox_runner, "_init", lambda *a, **k: None):
+                sandbox_runner.destroy(self.session, cfg, sandbox.get(self.session, t, FID))
+        self.assertEqual(ran[0], "scoped")
+        self.assertEqual(ran[1][0], "destroy")
+
 
 if __name__ == "__main__":
     unittest.main()

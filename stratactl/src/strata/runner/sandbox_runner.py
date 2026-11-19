@@ -182,6 +182,17 @@ def install(session, cfg: dict, sandbox_id: str, job_id: str | None) -> int:
         shutil.rmtree(workroot, ignore_errors=True)
 
 
+def _state_exists(session, bucket: str, key: str) -> bool:
+    """Whether OpenTofu ever wrote state for this sandbox. Only a definite "no such object" says no:
+    any other answer (access, throttling) keeps the normal destroy path."""
+    try:
+        session.client("s3").head_object(Bucket=bucket, Key=key)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        code = str((getattr(exc, "response", None) or {}).get("Error", {}).get("Code", ""))
+        return code not in ("404", "NoSuchKey", "NotFound")
+
+
 def destroy(session, cfg: dict, row: dict) -> None:
     from strata.runner.main import _scoped_deploy_env, _tofu
 
@@ -193,6 +204,14 @@ def destroy(session, cfg: dict, row: dict) -> None:
         if m.state_key != row.get("state_key"):
             raise RuntimeError("the bundle's state key no longer matches the recorded one; nothing was destroyed")
         _sandbox_vars(tofu_dir, cfg, row.get("owner") or m.sandbox["owner"], int(row.get("expires_at") or 0))
+        if not _state_exists(session, cfg["bucket"], m.state_key):
+            # Never applied (its install failed before OpenTofu wrote any state — e.g. a refused session
+            # policy): nothing exists to destroy. Running tofu would only fail the same way, and the
+            # sandbox would hold its owner's slot until someone cleaned the registry by hand.
+            sandbox.record(session, cfg["table"], sandbox_id, status=sandbox.DESTROYED, note="never deployed: no state",
+                           destroyed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), record_ttl=int(time.time()) + 30 * 86400)
+            _say(f"sandbox {sandbox_id} had no state (never deployed): recorded as destroyed")
+            return
         deploy_env = _scoped_deploy_env(session, m, cfg["region"], cfg["bucket"], cfg["locks"])
         _init(tofu_dir, cfg, m.state_key, deploy_env, session)
         _tofu(["destroy", "-input=false", "-auto-approve"], tofu_dir, env=deploy_env)
