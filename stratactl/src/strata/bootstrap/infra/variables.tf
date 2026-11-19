@@ -41,8 +41,19 @@ variable "strata_pkg" {
 
 variable "tofu_version" {
   type        = string
-  description = "OpenTofu version the runner installs when not prebaked."
-  default     = "1.8.5"
+  description = "OpenTofu version the runner installs when not prebaked. Change tofu_sha256 with it."
+  default     = "1.13.9"
+}
+
+variable "tofu_sha256" {
+  type        = string
+  description = "SHA-256 of tofu_<tofu_version>_linux_amd64.zip as OpenTofu publishes it (tofu_<v>_SHA256SUMS). The runner refuses a download that does not match."
+  default     = "bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce"
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.tofu_sha256))
+    error_message = "tofu_sha256 must be a 64-character hex SHA-256."
+  }
 }
 
 # ---------------------------------------------------------------------------

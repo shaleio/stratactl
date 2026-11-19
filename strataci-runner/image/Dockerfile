@@ -6,11 +6,14 @@
 
 FROM python:3.12-slim
 
-ARG TOFU_VERSION=1.8.5
+ARG TOFU_VERSION=1.13.9
+# OpenTofu's published checksum for that zip (tofu_<v>_SHA256SUMS); change both together.
+ARG TOFU_SHA256=bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl unzip ca-certificates \
-    && curl -sSL "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip" -o /tmp/tofu.zip \
+    && curl -fsSL "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip" -o /tmp/tofu.zip \
+    && echo "${TOFU_SHA256}  /tmp/tofu.zip" | sha256sum -c - \
     && unzip -o /tmp/tofu.zip -d /usr/local/bin tofu \
     && rm -rf /tmp/tofu.zip /var/lib/apt/lists/*
 

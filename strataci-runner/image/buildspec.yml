@@ -16,8 +16,12 @@ phases:
       # OpenTofu (skip if the image already has it)
       - |
         if ! command -v tofu >/dev/null 2>&1; then
-          TOFU_VERSION="${TOFU_VERSION:-1.8.5}"
-          curl -sSL "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip" -o /tmp/tofu.zip
+          TOFU_VERSION="${TOFU_VERSION:-1.13.9}"
+          # The checksum OpenTofu publishes (tofu_<v>_SHA256SUMS) for that exact zip. A different
+          # version needs its own TOFU_SHA256: a download that does not match is never run.
+          TOFU_SHA256="${TOFU_SHA256:-bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce}"
+          curl -fsSL "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip" -o /tmp/tofu.zip
+          echo "${TOFU_SHA256}  /tmp/tofu.zip" | sha256sum -c -
           unzip -o /tmp/tofu.zip -d /usr/local/bin tofu
           tofu version
         fi

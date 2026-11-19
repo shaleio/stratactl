@@ -294,6 +294,10 @@ resource "aws_codebuild_project" "sandbox" {
       value = var.tofu_version
     }
     environment_variable {
+      name  = "TOFU_SHA256"
+      value = var.tofu_sha256
+    }
+    environment_variable {
       name  = "STRATA_PKG"
       value = var.strata_pkg
     }

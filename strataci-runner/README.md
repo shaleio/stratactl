@@ -56,7 +56,8 @@ aws iam attach-user-policy --user-name <you> --policy-arn "$(terraform output -r
 | `runner_image` | `aws/codebuild/amazonlinux-x86_64-standard:5.0` | Standard image installs tofu+strata via buildspec; or set a prebaked ECR image. |
 | `runner_compute_type` | `BUILD_GENERAL1_SMALL` | |
 | `strata_pkg` | `""` | `s3://…/strata_cli-*.whl` or a pip spec. Empty only if the image is prebaked. |
-| `tofu_version` | `1.8.5` | Installed by the buildspec when not prebaked. |
+| `tofu_version` | `1.13.9` | Installed by the buildspec when not prebaked. |
+| `tofu_sha256` | (1.13.9's) | OpenTofu's published SHA-256 of that version's linux_amd64 zip; the download is refused if it does not match. Change it with `tofu_version`. |
 
 > The `<name_prefix>` **must** match what StrataCTL uses for this account. Paste
 > `terraform output stratactl_customer_config` into your CLI config so the bucket +

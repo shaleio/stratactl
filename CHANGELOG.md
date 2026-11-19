@@ -5,6 +5,11 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+- **Runner OpenTofu 1.8.5 → 1.13.9, verified.** The runner (bootstrap and sandbox CodeBuild
+  projects, the prebaked image) now checks the download against OpenTofu's published SHA-256
+  (`tofu_sha256`, set with `tofu_version`) and refuses one that does not match; before, the zip
+  was unpacked unverified. 1.8.5's Go toolchain carried known CRITICAL/HIGH vulnerabilities. Every
+  module's `required_version` is `>=`, so nothing else changes.
 - **Sandbox modules** (`strata.sandbox`, `runner/sandbox_runner.py`, bootstrap `sandbox.tf`): a
   second, opt-in CodeBuild pipeline (`sandbox_modules_enabled`, default off) that deploys and
   destroys temporary sandboxes — Facies with an owner and an expiry — under their own state prefix
