@@ -5,6 +5,10 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+- **`sandbox_strata_pkg`** (bootstrap): the package the sandbox pipeline installs, when it must
+  differ from `strata_pkg` — e.g. a pre-release wheel under the bucket's `sandbox/` prefix (the only
+  place the sandbox runner can read). Kept separate on purpose: sandbox builds can write there, so
+  that wheel must never be the main runner's.
 - **Runner OpenTofu 1.8.5 → 1.13.9, verified.** The runner (bootstrap and sandbox CodeBuild
   projects, the prebaked image) now checks the download against OpenTofu's published SHA-256
   (`tofu_sha256`, set with `tofu_version`) and refuses one that does not match; before, the zip

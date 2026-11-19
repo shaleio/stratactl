@@ -299,7 +299,7 @@ resource "aws_codebuild_project" "sandbox" {
     }
     environment_variable {
       name  = "STRATA_PKG"
-      value = var.strata_pkg
+      value = var.sandbox_strata_pkg != "" ? var.sandbox_strata_pkg : var.strata_pkg
     }
   }
 

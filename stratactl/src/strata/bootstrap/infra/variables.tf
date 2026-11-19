@@ -77,6 +77,17 @@ variable "sandbox_max_ttl_hours" {
   }
 }
 
+variable "sandbox_strata_pkg" {
+  type        = string
+  description = "The strata package the sandbox pipeline installs, when it must differ from strata_pkg (e.g. a pre-release wheel). An s3:// wheel must sit under the bucket's sandbox/ prefix, the only place the sandbox runner can read — and never be the main runner's package, since sandbox builds can write there. Empty: strata_pkg."
+  default     = ""
+
+  validation {
+    condition     = var.sandbox_strata_pkg == "" || !startswith(var.sandbox_strata_pkg, "s3://") || strcontains(var.sandbox_strata_pkg, "/sandbox/")
+    error_message = "An s3:// sandbox_strata_pkg must be under the StrataCI bucket's sandbox/ prefix."
+  }
+}
+
 variable "sandbox_reap_schedule" {
   type        = string
   description = "When the reaper looks for expired sandboxes (EventBridge schedule expression)."
