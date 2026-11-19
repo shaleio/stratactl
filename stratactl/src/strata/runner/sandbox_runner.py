@@ -111,12 +111,31 @@ def _sandbox_vars(tofu_dir: Path, cfg: dict, owner: str, expires_at: int) -> Non
     (tofu_dir / "zzzz-sandbox.auto.tfvars.json").write_text(json.dumps(kept, indent=2), encoding="utf-8")
 
 
-def _init(tofu_dir: Path, cfg: dict, state_key: str, env: dict | None) -> None:
+def _backend_credentials(tofu_dir: Path, session) -> Path:
+    """The sandbox's state sits in StrataCI's bucket under sandbox/, and the sandbox deploy role is
+    denied all of StrataCI's own resources (it may never touch them). So the state backend uses the
+    runner's credentials — which own exactly sandbox/ and the sandbox lock keys — while the module's
+    resources are created with the deploy role. Explicit backend credentials take precedence over
+    the AWS_* environment the providers use. The file lives only in the ephemeral build."""
+    c = session.get_credentials().get_frozen_credentials()
+    path = tofu_dir / "zz-strataci-state.s3.tfbackend"
+    lines = [f'access_key = "{c.access_key}"', f'secret_key = "{c.secret_key}"']
+    if c.token:
+        lines.append(f'token = "{c.token}"')
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
+def _init(tofu_dir: Path, cfg: dict, state_key: str, env: dict | None, session=None) -> None:
     from strata.runner.main import _tofu
 
-    _tofu(["init", "-input=false", f"-backend-config=bucket={cfg['bucket']}", f"-backend-config=key={state_key}",
-           f"-backend-config=region={cfg['region']}", f"-backend-config=dynamodb_table={cfg['locks']}",
-           "-backend-config=encrypt=true"], tofu_dir, env=env)
+    args = ["init", "-input=false", f"-backend-config=bucket={cfg['bucket']}", f"-backend-config=key={state_key}",
+            f"-backend-config=region={cfg['region']}", f"-backend-config=dynamodb_table={cfg['locks']}",
+            "-backend-config=encrypt=true", "-backend-config=workspace_key_prefix=sandbox/workspaces"]
+    if session is not None:
+        args.append(f"-backend-config={_backend_credentials(tofu_dir, session).name}")
+    _tofu(args, tofu_dir, env=env)
 
 
 def install(session, cfg: dict, sandbox_id: str, job_id: str | None) -> int:
@@ -141,7 +160,7 @@ def install(session, cfg: dict, sandbox_id: str, job_id: str | None) -> int:
                        expires_at=exp, ttl_hours=str(ttl), error="")
         _sandbox_vars(tofu_dir, cfg, m.sandbox["owner"], exp)
         deploy_env = _scoped_deploy_env(session, m, cfg["region"], cfg["bucket"], cfg["locks"])
-        _init(tofu_dir, cfg, m.state_key, deploy_env)
+        _init(tofu_dir, cfg, m.state_key, deploy_env, session)
         _tofu(["plan", "-input=false", "-out=plan.bin"], tofu_dir, env=deploy_env)
         _guard_plan(tofu_dir, deploy_env)
         _guard_facies(tofu_dir, deploy_env, m.facies)
@@ -175,7 +194,7 @@ def destroy(session, cfg: dict, row: dict) -> None:
             raise RuntimeError("the bundle's state key no longer matches the recorded one; nothing was destroyed")
         _sandbox_vars(tofu_dir, cfg, row.get("owner") or m.sandbox["owner"], int(row.get("expires_at") or 0))
         deploy_env = _scoped_deploy_env(session, m, cfg["region"], cfg["bucket"], cfg["locks"])
-        _init(tofu_dir, cfg, m.state_key, deploy_env)
+        _init(tofu_dir, cfg, m.state_key, deploy_env, session)
         _tofu(["destroy", "-input=false", "-auto-approve"], tofu_dir, env=deploy_env)
         # Keep the row for a while (DynamoDB TTL removes it), so the history stays visible.
         sandbox.record(session, cfg["table"], sandbox_id, status=sandbox.DESTROYED,

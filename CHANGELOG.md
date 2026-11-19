@@ -5,6 +5,11 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+- **Fixed: sandbox installs could not read their own state.** The sandbox deploy role is denied
+  StrataCI's own bucket and tables (by design), but OpenTofu's state backend ran with it, so
+  `tofu init` got 403 on the sandbox state key. The backend now uses the sandbox runner's
+  credentials (explicit backend config in the ephemeral build), which own `sandbox/` only; the
+  runner's lock-table rights are narrowed to `sandbox/` lock keys. Found in the sandbox go-live.
 - **Fixed: the post-install health gate reported healthy rollouts as failed.** It asked ECS with
   the runner's own role, which has no ECS rights, so the waiter failed on its first call
   (`did not reach steady state (WaiterError)`, reason unknown) while the service rolled out fine.

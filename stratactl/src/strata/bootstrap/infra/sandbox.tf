@@ -153,11 +153,20 @@ resource "aws_iam_role_policy" "sandbox_runner" {
         Condition = { StringLike = { "s3:prefix" = ["sandbox/*"] } }
       },
       {
-        Sid    = "SandboxRegistryJobsAndLocks",
+        Sid    = "SandboxRegistryAndJobs",
         Effect = "Allow",
         Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:Scan"],
         Resource = [aws_dynamodb_table.sandbox[0].arn, "${aws_dynamodb_table.sandbox[0].arn}/index/*",
-        aws_dynamodb_table.jobs.arn, aws_dynamodb_table.tf_locks.arn]
+        aws_dynamodb_table.jobs.arn]
+      },
+      {
+        # The sandbox state backend runs with this role (the deploy role is denied StrataCI's own
+        # resources): locks on sandbox state keys only, never the main pipeline's.
+        Sid       = "SandboxStateLocksOnly",
+        Effect    = "Allow",
+        Action    = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"],
+        Resource  = aws_dynamodb_table.tf_locks.arn,
+        Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["${aws_s3_bucket.strataci.bucket}/sandbox/*"] } }
       },
       {
         Sid      = "SandboxLogs",
