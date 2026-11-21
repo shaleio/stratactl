@@ -193,8 +193,54 @@ def _state_exists(session, bucket: str, key: str) -> bool:
         return code not in ("404", "NoSuchKey", "NotFound")
 
 
+def _run_captured(args: list[str], cwd: Path, env: dict | None = None) -> tuple[int, str]:
+    """`tofu <args>`, printed as it runs (it is the build log) and kept, so its errors can be read."""
+    print(f"+ tofu {' '.join(args)}", flush=True)
+    proc = subprocess.Popen(["tofu", *args], cwd=str(cwd), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, errors="replace")
+    kept: list[str] = []
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+        kept.append(line)
+        if len(kept) > 4000:
+            del kept[:1000]
+    return proc.wait(), "".join(kept)
+
+
+_UNREADABLE_ITEM = re.compile(r"Error: reading DynamoDB Table Item[\s\S]{0,800}?does not match the schema"
+                              r"[\s\S]{0,400}?with (aws_dynamodb_table_item\.[^,\s]+),")
+
+
+def unreadable_items(output: str) -> list[str]:
+    """Table items OpenTofu cannot even read, because the key it holds does not match the table's key
+    schema. Such an item was never written — the apply that created it failed the same way — yet it
+    sits in state and fails every destroy's refresh, so the sandbox could never be torn down (seen
+    2026-11-20: a module wrote its registry row with a range key the registry table does not have)."""
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", output or "").replace("│", " ")
+    return sorted(set(_UNREADABLE_ITEM.findall(plain)))
+
+
+def _destroy_tofu(tofu_dir: Path, env: dict | None) -> None:
+    from strata.runner.main import _tofu
+
+    args = ["destroy", "-input=false", "-auto-approve"]
+    code, out = _run_captured(args, tofu_dir, env)
+    if code == 0:
+        return
+    gone = unreadable_items(out)
+    if not gone:
+        raise RuntimeError(f"tofu destroy failed (exit {code})")
+    for address in gone:
+        _say(f"{address} cannot be read (its key does not match the table), so it was never written: "
+             "removing it from state, then destroying the rest")
+        _tofu(["state", "rm", address], tofu_dir, env=env)
+    code, _ = _run_captured(args, tofu_dir, env)
+    if code != 0:
+        raise RuntimeError(f"tofu destroy failed (exit {code})")
+
+
 def destroy(session, cfg: dict, row: dict) -> None:
-    from strata.runner.main import _scoped_deploy_env, _tofu
+    from strata.runner.main import _scoped_deploy_env
 
     sandbox_id = row["sandbox_id"]
     workroot = Path(tempfile.mkdtemp(prefix="strataci-sbx-"))
@@ -214,7 +260,7 @@ def destroy(session, cfg: dict, row: dict) -> None:
             return
         deploy_env = _scoped_deploy_env(session, m, cfg["region"], cfg["bucket"], cfg["locks"])
         _init(tofu_dir, cfg, m.state_key, deploy_env, session)
-        _tofu(["destroy", "-input=false", "-auto-approve"], tofu_dir, env=deploy_env)
+        _destroy_tofu(tofu_dir, deploy_env)
         # Keep the row for a while (DynamoDB TTL removes it), so the history stays visible.
         sandbox.record(session, cfg["table"], sandbox_id, status=sandbox.DESTROYED,
                        destroyed_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), record_ttl=int(time.time()) + 30 * 86400)

@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from strata import sandbox
@@ -169,10 +170,34 @@ class TestRegistryAndReaper(unittest.TestCase):
             self.assertEqual(ran, [])                                            # no state: tofu never ran
             self.assertEqual(sandbox.get(self.session, t, FID)["status"], "destroyed")
             s3.put_object(Bucket="strataci-test-state", Key=KEY, Body=b"{}")                       # with state: the normal path
-            with mock.patch.object(sandbox_runner, "_init", lambda *a, **k: None):
+            with mock.patch.object(sandbox_runner, "_init", lambda *a, **k: None), \
+                    mock.patch.object(sandbox_runner, "_run_captured", lambda args, *a, **k: (ran.append(args), (0, ""))[1]):
                 sandbox_runner.destroy(self.session, cfg, sandbox.get(self.session, t, FID))
         self.assertEqual(ran[0], "scoped")
         self.assertEqual(ran[1][0], "destroy")
+
+    def test_an_item_that_was_never_written_does_not_block_the_teardown(self):
+        """A module wrote its registry row with a range key the table does not have: the install failed
+        at that row, and every destroy failed refreshing it (2026-11-20), so the sandbox held its
+        owner's slot and its Lambda, role and logs stayed. The unreadable item leaves the state; the
+        rest is destroyed."""
+        out = ("│ Error: reading DynamoDB Table Item (stratabi_module_registry,m_facies_82c2c1e3,0.1.0): operation error "
+               "DynamoDB: GetItem, https response error StatusCode: 400, RequestID: X, api error ValidationException: "
+               "The provided key element does not match the schema\n│ \n│   with aws_dynamodb_table_item.registry,\n"
+               "│   on main.tf line 73, in resource \"aws_dynamodb_table_item\" \"registry\":\n")
+        self.assertEqual(sandbox_runner.unreadable_items(out), ["aws_dynamodb_table_item.registry"])
+        self.assertEqual(sandbox_runner.unreadable_items("│ Error: deleting Lambda Function (x): AccessDenied\n│   with aws_lambda_function.fn,"), [])
+        runs, removed = [(1, out), (0, "Destroy complete!")], []
+        with mock.patch.object(sandbox_runner, "_run_captured", lambda args, *a, **k: runs.pop(0)), \
+                mock.patch("strata.runner.main._tofu", lambda args, *a, **k: removed.append(args)):
+            sandbox_runner._destroy_tofu(Path("."), None)
+        self.assertEqual(removed, [["state", "rm", "aws_dynamodb_table_item.registry"]])
+        self.assertEqual(runs, [])
+        with mock.patch.object(sandbox_runner, "_run_captured", lambda args, *a, **k: (1, "│ Error: AccessDenied")), \
+                mock.patch("strata.runner.main._tofu", lambda args, *a, **k: removed.append(args)):
+            with self.assertRaises(RuntimeError):
+                sandbox_runner._destroy_tofu(Path("."), None)
+        self.assertEqual(len(removed), 1, "any other failure is a failure: nothing else leaves the state")
 
 
 if __name__ == "__main__":
