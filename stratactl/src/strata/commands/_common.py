@@ -193,6 +193,8 @@ def launch(settings: Settings, *, action: str, module_spec: str, version: str,
     #              so we pass action="destroy" to the entitlement gate.
     if action in ("uninstall", "destroy"):
         rec = installs.get(sess, settings.customer.install_table, module_id)
+        if rec and rec.get("status") == "RENAMED":
+            raise StrataError(f"{module_id} was renamed to {rec.get('renamed_to')}: use that name.")
         if not rec or rec.get("status") == installs.REMOVED:
             raise StrataError(f"{module_id} is not installed in this account.")
         version = rec.get("version", version)

@@ -101,6 +101,15 @@ resource "aws_iam_policy" "sandbox_boundary" {
           "ssm:GetParameter", "ssm:GetParameters", "secretsmanager:GetSecretValue",
           "kms:Decrypt", "kms:GenerateDataKey", "bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:Converse",
           "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface",
+          # Data-plane access for StrataForge's module templates (2026-11): Kinesis (stream), OpenSearch
+          # (opensearch: query an existing domain or Serverless collection) and the Redshift Data API
+          # (the Redshift connector). Each module's own role policy still scopes the resources.
+          "kinesis:PutRecord", "kinesis:PutRecords", "kinesis:GetRecords", "kinesis:GetShardIterator",
+          "kinesis:DescribeStream", "kinesis:DescribeStreamSummary", "kinesis:ListShards", "kinesis:SubscribeToShard",
+          "es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpHead", "aoss:APIAccessAll",
+          "redshift-data:ExecuteStatement", "redshift-data:BatchExecuteStatement", "redshift-data:DescribeStatement",
+          "redshift-data:GetStatementResult", "redshift-data:CancelStatement",
+          "redshift-serverless:GetCredentials", "redshift:GetClusterCredentialsWithIAM",
         ],
         Resource = "*"
       },
@@ -207,7 +216,7 @@ resource "aws_iam_role_policy" "sandbox_deploy" {
         Sid    = "ModuleServices",
         Effect = "Allow",
         Action = [
-          "lambda:*", "logs:*", "s3:*", "dynamodb:*", "sqs:*", "sns:*", "events:*", "scheduler:*", "states:*",
+          "lambda:*", "logs:*", "s3:*", "dynamodb:*", "sqs:*", "sns:*", "events:*", "scheduler:*", "states:*", "kinesis:*",
           "athena:*", "glue:*", "apigateway:*", "cloudwatch:*", "xray:*",
           "ssm:GetParameter*", "ssm:PutParameter", "ssm:DeleteParameter*", "ssm:AddTagsToResource", "ssm:ListTagsForResource",
           "ssm:DescribeParameters", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey*", "kms:DescribeKey", "ec2:Describe*",

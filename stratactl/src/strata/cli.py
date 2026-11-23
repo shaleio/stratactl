@@ -91,6 +91,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("list", help="List installed modules.")
 
+    from strata.commands import rename as _rename
+    _rename.add_parser(sub)
+
     sp = sub.add_parser("logs", help="Show/tail logs for a job.")
     sp.add_argument("job_id")
 
@@ -207,6 +210,7 @@ def main(argv: list[str] | None = None) -> int:
             "update": lambda: commands.update.run(settings, args),
             "uninstall": lambda: commands.uninstall.run(settings, args),
             "list": lambda: commands.list.run(settings, args),
+            "rename": lambda: commands.rename.run(settings, args),
             "logs": lambda: commands.logs.run(settings, args),
             "init": lambda: commands.init.run(settings, args),
             "dashboards": lambda: commands.dashboards.run(settings, args),

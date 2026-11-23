@@ -399,6 +399,18 @@ def main() -> int:
         state_key = os.environ.get("STRATA_STATE_KEY") or m.state_key
         tofu_dir = workdir / "tofu"
 
+        # One live install per state object: a module renamed to a new id (manifest `replaces`)
+        # takes over its predecessor's state only after `stratactl rename OLD NEW`.
+        from strata import rename as rename_
+
+        if action in ("install", "update"):
+            prior = installs.get(session, install_table, m.module_id)
+            if prior and prior.get("status") == rename_.RENAMED:
+                raise RuntimeError(f"'{m.module_id}' was renamed to '{prior.get('renamed_to')}': install that id instead. "
+                                   "Nothing was changed.")
+            rename_.check_shared_state(installs.list_all(session, install_table), m.module_id, state_key,
+                                       m.raw.get("replaces") if isinstance(m.raw.get("replaces"), list) else None)
+
         # A Facies is an independently stratified deployment of another module. Its identity,
         # lineage and state location are fixed: check them before any tofu runs.
         existing_install = None

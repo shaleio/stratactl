@@ -5,6 +5,16 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+### `stratactl rename OLD NEW` and one owner per state
+- **`stratactl rename OLD NEW [--dry-run]`**: gives an installed module a new id without touching its
+  deployment — the install record moves in one DynamoDB transaction (new record INSTALLED with
+  `renamed_from`; old record RENAMED with `renamed_to`) and the stored settings
+  (`config/<id>.auto.tfvars.json`) are copied. The module keeps its `state_key` and names the old id in
+  `replaces` (stratabi-module.json). First use: StrataForge, `stratadev` -> `strataforge`.
+- **The runner refuses a deploy whose state object belongs to another installed module** (previously
+  checked for Facies only), with the rename command as the hint when the bundle `replaces` that module;
+  using a renamed id points to its new name.
+
 - **Session policies number repeated statement ids.** A module may declare one service twice (e.g.
   logs: create on its own log groups, describe on `*`); the ids were both `Logs`.
 - **Fixed: the Facies guard judged inline role policies by their own name.** An
