@@ -88,12 +88,21 @@ def _guard_plan(tofu_dir: Path, env: dict | None) -> None:
     if out.returncode != 0:
         raise RuntimeError(f"plan guard: tofu show -json failed (exit {out.returncode})")
     allow = os.environ.get("STRATA_ALLOW_REPLACE", "").lower() in ("1", "true", "yes", "on")
-    hits = planguard.check(json.loads(out.stdout), allow_replace=allow)
+    plan = json.loads(out.stdout)
+    hits = planguard.check(plan, allow_replace=allow)
     if hits:
         print("runner: plan guard: --allow-replace given; proceeding with:\n"
               + planguard.format_report(hits), flush=True)
     else:
         print("runner: plan guard: no protected resources destroyed or replaced", flush=True)
+    # Functions outside the deployment (<name_prefix>-*): StrataBI would not call them; refused unless allowed.
+    foreign = os.environ.get("STRATA_ALLOW_FOREIGN_FUNCTIONS", "").lower() in ("1", "true", "yes", "on")
+    fhits = planguard.check_functions(plan, allow_foreign=foreign)
+    if fhits:
+        print("runner: plan guard: --allow-foreign-functions given; proceeding with functions outside the deployment:\n"
+              + planguard.format_functions(fhits), flush=True)
+    else:
+        print(f"runner: plan guard: every Lambda function is named {planguard.name_prefix_of(plan)}-…", flush=True)
 
 
 def _guard_facies(tofu_dir: Path, env: dict | None, block: dict) -> None:

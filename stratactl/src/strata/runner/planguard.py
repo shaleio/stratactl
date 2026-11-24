@@ -71,3 +71,56 @@ def check(plan: dict[str, Any], *, allow_replace: bool = False) -> list[dict[str
 def check_file(path: str, *, allow_replace: bool = False) -> list[dict[str, Any]]:
     with open(path, encoding="utf-8") as f:
         return check(json.load(f), allow_replace=allow_replace)
+
+
+# ---------------------------------------------------------------------------
+# Lambda functions outside the deployment
+# ---------------------------------------------------------------------------
+# StrataBI invokes only its deployment's functions, <name_prefix>-* (its task role's policy and a check in the app
+# before every invoke): a module tile reaches a function through the module registry, and the registry is not a way to
+# reach anything else. Every module template names its functions <name_prefix>-<module_id>-<function>. A plan that
+# creates or changes a function named otherwise is refused here, so a module cannot ship one by accident.
+
+def name_prefix_of(plan: dict[str, Any], default: str = "stratabi") -> str:
+    """The deployment's name_prefix as the plan's root variables give it, else the default."""
+    value = ((plan.get("variables") or {}).get("name_prefix") or {}).get("value")
+    return value if isinstance(value, str) and value else default
+
+
+def foreign_functions(plan: dict[str, Any], *, name_prefix: str | None = None) -> list[dict[str, Any]]:
+    """Lambda functions the plan would create or change whose name is not <name_prefix>-…, or not known at plan time."""
+    prefix = f"{name_prefix or name_prefix_of(plan)}-"
+    hits = []
+    for rc in plan.get("resource_changes") or []:
+        if rc.get("mode", "managed") != "managed" or rc.get("type") != "aws_lambda_function":
+            continue
+        change = rc.get("change") or {}
+        if not any(a in ("create", "update") for a in change.get("actions") or []):
+            continue
+        name = (change.get("after") or {}).get("function_name")
+        if isinstance(name, str) and name.startswith(prefix):
+            continue
+        unknown = not isinstance(name, str) or bool((change.get("after_unknown") or {}).get("function_name"))
+        hits.append({"address": rc.get("address"), "name": name if isinstance(name, str) else None,
+                     "reason": "its name is not known at plan time" if unknown else f"it is not named {prefix}…"})
+    return hits
+
+
+def format_functions(hits: list[dict[str, Any]]) -> str:
+    return "\n".join(f"  - {h['address']}" + (f" ({h['name']})" if h["name"] else "") + f": {h['reason']}" for h in hits)
+
+
+def check_functions(plan: dict[str, Any], *, allow_foreign: bool = False,
+                    name_prefix: str | None = None) -> list[dict[str, Any]]:
+    """Raise RuntimeError when the plan would create or change a function outside the deployment; return the hits."""
+    hits = foreign_functions(plan, name_prefix=name_prefix)
+    if hits and not allow_foreign:
+        prefix = name_prefix or name_prefix_of(plan)
+        raise RuntimeError(
+            f"plan guard: StrataBI calls only this deployment's functions ({prefix}-*), and this plan would create "
+            "or change Lambda functions outside it:\n" + format_functions(hits)
+            + f"\nNothing was applied. Name every function {prefix}-<module_id>-<function> (the module templates do). "
+              "To deploy them anyway, re-run with --allow-foreign-functions: StrataBI will still not call them unless "
+              "an operator lists them in its extra_invoke_functions."
+        )
+    return hits

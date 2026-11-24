@@ -156,6 +156,11 @@ def add_planguard_parser(sub) -> None:
     pg.add_argument("--allow-replace", action="store_true", help="Report, but don't fail.")
     pg.add_argument("--manifest", help="The bundle's stratabi-module.json. For a Facies bundle, also fail if the "
                                        "plan touches anything outside the Facies boundary (same check as the runner).")
+    pg.add_argument("--name-prefix", help="The StrataBI deployment's name_prefix (default: the plan's name_prefix "
+                                          "variable, else 'stratabi'). Lambda functions must be named <name_prefix>-….")
+    pg.add_argument("--allow-foreign-functions", action="store_true",
+                    help="Report, but don't fail, Lambda functions named outside <name_prefix>-… (StrataBI will not "
+                         "call them unless its operator lists them in extra_invoke_functions).")
 
 
 def run_planguard(settings, args) -> int:
@@ -169,6 +174,21 @@ def run_planguard(settings, args) -> int:
         print("plan guard: --allow-replace given; the plan destroys/replaces:\n" + planguard.format_report(hits))
     else:
         print("plan guard: OK — no protected resources destroyed or replaced")
+
+    # The same function-name boundary the runner enforces (StrataBI calls only <name_prefix>-*).
+    import json as _json
+
+    with open(args.plan_json, encoding="utf-8") as fh:
+        plan = _json.load(fh)
+    try:
+        fhits = planguard.check_functions(plan, allow_foreign=bool(getattr(args, "allow_foreign_functions", False)),
+                                          name_prefix=getattr(args, "name_prefix", None) or None)
+    except RuntimeError as exc:
+        raise StrataError(str(exc)) from exc
+    if fhits:
+        print("plan guard: --allow-foreign-functions given; functions outside the deployment:\n" + planguard.format_functions(fhits))
+    else:
+        print(f"plan guard: OK — every Lambda function is named {getattr(args, 'name_prefix', None) or planguard.name_prefix_of(plan)}-…")
 
     # Bring-your-own CI/CD gets the same Facies boundary the StrataCI runner enforces, so a
     # pipeline cannot be a way around it. --allow-replace does not relax this check.

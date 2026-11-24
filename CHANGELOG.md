@@ -5,6 +5,14 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+### Plan guard: Lambda functions outside the deployment
+- StrataBI calls only its deployment's functions (`<name_prefix>-*`: its task role and a check in the app), so the
+  plan guard now refuses a plan that creates or changes a Lambda function named otherwise, or whose name is not known
+  at plan time (`planguard.check_functions`). The runner applies it to every install and update; `stratactl
+  plan-guard` does the same for bring-your-own CI (`--name-prefix`, default the plan's `name_prefix` variable or
+  `stratabi`). `--allow-foreign-functions` (runner: `STRATA_ALLOW_FOREIGN_FUNCTIONS=1`) reports instead of failing;
+  `--allow-replace` does not relax it.
+
 ### `stratactl rename OLD NEW` and one owner per state
 - **`stratactl rename OLD NEW [--dry-run]`**: gives an installed module a new id without touching its
   deployment — the install record moves in one DynamoDB transaction (new record INSTALLED with
