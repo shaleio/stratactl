@@ -80,16 +80,19 @@ def _send(session, url: str, payload: bytes, hq: HQConfig,
 def check_entitlement(hq: HQConfig, customer_id: str, module_id: str,
                       version: str, *, session=None, region: Optional[str] = None,
                       timeout: int = 15, action: Optional[str] = None,
-                      order_acceptance: Optional[dict] = None) -> EntitlementResult:
+                      delivery_notice: Optional[dict] = None) -> EntitlementResult:
     """POST /entitlement to StrataHQ. Raises EntitlementDenied on a hard 'no'.
 
     action="destroy" asks HQ for the retained artifact so a teardown can proceed
     even if the grant has lapsed or the version is retired (destroy is always
     permitted). Omit for install/update, which require an active grant.
 
-    order_acceptance, when given (module install/update), carries the operator's
-    acceptance of the Official Module Order Form (terms version + content hash +
-    timestamp). HQ stores it alongside the account-stamped order-form record."""
+    action="fetch" marks a source/bundle fetch (fetch-bundle, entitlement resolve) so HQ
+    records it as a delivery of its own kind.
+
+    delivery_notice, when given (module install/update/fetch), says which notice was shown
+    and how the operator confirmed it. HQ stores it on the account-stamped delivery record;
+    it is not an acceptance of separate terms (Standard Order Terms 12.6)."""
     if not hq.endpoint:
         raise ConfigError("StrataHQ endpoint is not configured.")
     if not hq.token:
@@ -106,8 +109,8 @@ def check_entitlement(hq: HQConfig, customer_id: str, module_id: str,
     }
     if action:
         body["action"] = action
-    if order_acceptance:
-        body["order_acceptance"] = order_acceptance
+    if delivery_notice:
+        body["delivery_notice"] = delivery_notice
     payload = json.dumps(body).encode("utf-8")
 
     status, raw = _send(session, url, payload, hq, region, timeout)

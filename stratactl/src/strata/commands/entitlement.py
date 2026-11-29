@@ -32,9 +32,14 @@ def resolve_entitlement(settings, args):
     account = aws_session.account_id(sess)
     module_id = getattr(args, "module", None) or "stratabi"
     version = getattr(args, "version", None) or "latest"
+    from strata.legal import delivery as _dl
+    notice = None
+    if module_id not in _dl.PLATFORM_IDS:   # an Official Module: a delivery HQ records
+        notice = _dl.fetch_notice(module_id=module_id, version=version, account_id=account)
     ent = hq.check_entitlement(
         settings.hq, customer_id=account, module_id=module_id, version=version,
         session=sess, region=settings.hq.region or settings.region,
+        action="fetch", delivery_notice=notice,
     )
     return account, module_id, ent
 

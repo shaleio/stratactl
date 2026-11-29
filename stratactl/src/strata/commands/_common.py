@@ -217,22 +217,22 @@ def launch(settings: Settings, *, action: str, module_spec: str, version: str,
             if rec.get("signature"):
                 artifact_env["STRATA_ARTIFACT_SIGNATURE"] = rec["signature"]
     elif src.kind == KIND_STRATAHQ:
-        # Official Modules carry a per-account perpetual license recorded via an Order
-        # Form at extraction; the platform products carry the master Enterprise license
-        # instead and are exempt. Show the terms + capture acceptance, then hand the
-        # acceptance metadata to HQ, which writes the authoritative, account-stamped
-        # record. Declining raises and aborts before anything is extracted.
-        from strata.legal import order_form as _of
-        order_acceptance = None
-        if action in ("install", "update") and module_id not in _of.PLATFORM_IDS:
-            order_acceptance = _of.prompt_acceptance(
+        # An Official Module install/update is a delivery under the customer's order
+        # documents (Standard Order Terms 12.6). Show the delivery notice and confirm the
+        # install, then tell HQ how it was confirmed; HQ writes the authoritative,
+        # account-stamped delivery record. Declining raises and aborts before anything is
+        # extracted. The platform products are licensed by the order itself and skip this.
+        from strata.legal import delivery as _dl
+        delivery_notice = None
+        if action in ("install", "update") and module_id not in _dl.PLATFORM_IDS:
+            delivery_notice = _dl.confirm_delivery(
                 module_id=module_id, version=version, account_id=account,
                 assume_yes=assume_yes,
             )
         ent = hq.check_entitlement(settings.hq, customer_id=account,
                                    module_id=module_id, version=version,
                                    session=sess, region=settings.hq.region or settings.region,
-                                   action=action, order_acceptance=order_acceptance)
+                                   action=action, delivery_notice=delivery_notice)
         artifact_env = {"STRATA_ARTIFACT_URL": ent.artifact_url or ""}
         if ent.sha256:
             artifact_env["STRATA_ARTIFACT_SHA256"] = ent.sha256

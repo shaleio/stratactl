@@ -5,6 +5,20 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+### Module installs show a delivery notice, not an order-terms acceptance
+- The Official Module Order Terms v1.0 are superseded: Official Modules are licensed under the StrataBI
+  Commercial License Agreement, and Section 12 (Official Modules) of the Standard Order Terms v1.2, or a
+  negotiated Order Form that incorporates it, says which modules an order includes and for how long. A module
+  install or update now shows a **delivery notice** naming those documents and linking
+  `https://shaleio.com/legal/StrataBI_Standard_Order_Terms_v1.2.html`, then asks `Proceed with <module>@<version>?
+  [y/N]` (`--yes`, or `STRATA_ASSUME_YES=1`; the older `STRATA_ACCEPT_ORDER_FORM=1` still works). Declining
+  extracts nothing.
+- StrataHQ receives a `delivery_notice` block (`notice_version`, `terms_url`, `shown_at`, `confirmed_by`,
+  `cli_version`) in place of `order_acceptance`; the v1.0 terms text (`legal/order_form.md`) and its hash are no
+  longer shipped.
+- `fetch-bundle` and `entitlement resolve` send `action: fetch` and print the notice (to stderr) for an Official
+  Module, so StrataHQ records the fetch as a delivery. A StrataHQ older than this release ignores both fields.
+
 ### Network preflight: free IPs per subnet and zone
 - `stratactl env validate` (and the network preflight before a module install or update) now also reads
   `AvailableIpAddressCount` from `DescribeSubnets` and checks it per availability zone against the peak of a
