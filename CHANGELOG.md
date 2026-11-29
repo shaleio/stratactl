@@ -5,6 +5,8 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [1.7.9] — 2026-11-29
+
 ### Module installs show a delivery notice, not an order-terms acceptance
 - The Official Module Order Terms v1.0 are superseded: Official Modules are licensed under the StrataBI
   Commercial License Agreement, and Section 12 (Official Modules) of the Standard Order Terms v1.2, or a
