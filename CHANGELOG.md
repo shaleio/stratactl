@@ -5,6 +5,16 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+### Network preflight: free IPs per subnet and zone
+- `stratactl env validate` (and the network preflight before a module install or update) now also reads
+  `AvailableIpAddressCount` from `DescribeSubnets` and checks it per availability zone against the peak of a
+  rolling deployment: `--tasks` (desired count, default 1) x `--max-percent` (default 200) plus `--extra-ips`
+  (workspace tasks, endpoint ENIs, EFS mount targets), in `--task-subnets public|private`, keeping 8 free addresses
+  in each load-balancer subnet. A zone that cannot take its share fails, with the numbers used; less than 2x headroom,
+  or task subnets in a single zone, is a warning. Still read-only (`DescribeVpcs`, `DescribeSubnets`); without
+  `ec2:Describe*` it warns and skips, as before. Subnet CIDRs cannot be resized in place: the remedy is a new, larger
+  subnet in the short zone.
+
 ### Plan guard: Lambda functions outside the deployment
 - StrataBI calls only its deployment's functions (`<name_prefix>-*`: its task role and a check in the app), so the
   plan guard now refuses a plan that creates or changes a Lambda function named otherwise, or whose name is not known

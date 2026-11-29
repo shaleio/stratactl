@@ -33,7 +33,15 @@ def add_parser(sub) -> None:
     ip = common(esub.add_parser("import", help="Read the environment from a deployed module's tofu state."))
     ip.add_argument("--module", default="stratabi", help="Installed module to read (default: stratabi).")
     ip.add_argument("--yes", action="store_true", help="Don't ask before writing.")
-    common(esub.add_parser("validate", help="Check the stored network values against the account."))
+    vp = common(esub.add_parser("validate", help="Check the stored network values against the account, "
+                                                  "including free IPs per subnet and zone (read-only)."))
+    vp.add_argument("--tasks", type=int, default=1, help="Service tasks to plan for (desired count; default 1).")
+    vp.add_argument("--max-percent", type=int, default=200,
+                    help="The service's deployment maximum percent: tasks running at once during a rolling deploy (default 200).")
+    vp.add_argument("--extra-ips", type=int, default=0,
+                    help="Other addresses taken in the task subnets: workspace tasks, endpoint ENIs, EFS mount targets.")
+    vp.add_argument("--task-subnets", choices=("public", "private"), default="public",
+                    help="Which subnets the service tasks run in (default public).")
     xp = common(esub.add_parser("export", help="Write the environment as a tfvars JSON file (BYO CI/CD)."))
     xp.add_argument("--out", required=True, help="Output path, e.g. env.auto.tfvars.json.")
 
@@ -60,14 +68,17 @@ def _print_cfg(cfg: dict) -> None:
             print(f"  {k:<{width}}  {json.dumps(cfg[k])}")
 
 
-def _validate(sess, cfg: dict) -> bool:
+def _validate(sess, cfg: dict, capacity: dict | None = None) -> bool:
+    notes: list[str] = []
     try:
-        problems = envstore.validate_network(sess.client("ec2"), cfg)
+        problems = envstore.validate_network(sess.client("ec2"), cfg, warnings=notes, capacity=capacity)
     except PermissionError:
         print("warning: no ec2:Describe* permission — network not validated.")
         return True
     for p in problems:
         print(f"  ✗ {p}")
+    for n in notes:
+        print(f"  {'!' if n.startswith('WARN') else '·'} {n}")
     if not problems:
         print("  ✓ network checks out against this account")
     return not problems
@@ -94,7 +105,9 @@ def run(settings, args) -> int:
         if current is None:
             raise StrataError(f"no environment config at {where}")
         print(f"validating environment '{env}' ({where})")
-        return 0 if _validate(sess, current) else 1
+        capacity = {"tasks": args.tasks, "max_percent": args.max_percent, "extra_ips": args.extra_ips,
+                    "task_subnets": args.task_subnets}
+        return 0 if _validate(sess, current, capacity) else 1
 
     if args.env_command == "export":
         if current is None:

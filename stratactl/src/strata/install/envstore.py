@@ -110,9 +110,12 @@ def format_diff(changes: list[tuple[str, Any, Any]]) -> str:
 # ---------------------------------------------------------------------------
 # Validation (preflight)
 # ---------------------------------------------------------------------------
-def validate_network(ec2, data: dict[str, Any]) -> list[str]:
+def validate_network(ec2, data: dict[str, Any], *, warnings: Optional[list[str]] = None,
+                     capacity: Optional[dict[str, Any]] = None) -> list[str]:
     """Problems with the network values, checked against the account. Empty = OK.
-    Raises PermissionError when the caller can't describe EC2 (so callers can warn)."""
+    Raises PermissionError when the caller can't describe EC2 (so callers can warn).
+    Read-only (DescribeVpcs, DescribeSubnets). Free-IP shortfalls (ip_capacity) are problems;
+    its WARN/PASS lines go to ``warnings`` when given. ``capacity``: ip_capacity's options."""
     problems: list[str] = []
     vpc = data.get("vpc_id")
     subnets = list(data.get("public_subnet_ids") or [])
@@ -142,12 +145,80 @@ def validate_network(ec2, data: dict[str, Any]) -> list[str]:
             azs = {found[s]["AvailabilityZone"] for s in data.get("public_subnet_ids") or [] if s in found}
             if data.get("public_subnet_ids") and len(azs) < 2:
                 problems.append("public_subnet_ids must span at least 2 availability zones (ALB)")
+            for level, message in ip_capacity(found, data, **(capacity or {})):
+                if level == "FAIL":
+                    problems.append(message)
+                elif warnings is not None:
+                    warnings.append(f"{level}: {message}")
     except Exception as exc:  # noqa: BLE001
         code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
         if "UnauthorizedOperation" in code or "AccessDenied" in code:
             raise PermissionError(code) from exc
         raise
     return problems
+
+
+# Free addresses an Application Load Balancer needs in each of its subnets (AWS: at least 8).
+ALB_FREE_IPS = 8
+
+
+def ip_capacity(
+    subnets: dict[str, dict],
+    data: dict[str, Any],
+    *,
+    tasks: int = 1,
+    max_percent: int = 200,
+    extra_ips: int = 0,
+    task_subnets: str = "public",
+    headroom: float = 2.0,
+) -> list[tuple[str, str]]:
+    """Free-IP check from DescribeSubnets results (read-only; no AWS call here).
+
+    Each Fargate task in awsvpc mode takes one address. During a rolling deployment ECS runs up to
+    ``tasks * max_percent / 100`` tasks at once (200 % unless the service says otherwise), and spreads
+    them over the availability zones of the subnets it is given, so the check is per zone: a zone that
+    is full fails its share of the placements even when the VPC has room elsewhere. ``extra_ips`` is
+    anything else that takes addresses in the task subnets (workspace tasks, endpoint ENIs, EFS mount
+    targets). ALB subnets keep ``ALB_FREE_IPS`` free each.
+
+    Returns (level, message) pairs: FAIL (the peak does not fit), WARN (fits, but with less than
+    ``headroom`` x the zone's share left, or a subnet the ALB can barely use), PASS (one summary line).
+    Subnets without ``AvailableIpAddressCount`` (not returned by DescribeSubnets) are skipped."""
+    out: list[tuple[str, str]] = []
+    public = [s for s in data.get("public_subnet_ids") or [] if s in subnets]
+    private = [s for s in data.get("private_subnet_ids") or [] if s in subnets] if data.get("enable_private_subnets") else []
+    task_ids = private if (task_subnets == "private" and private) else public
+    if not task_ids or any("AvailableIpAddressCount" not in subnets[s] for s in public + task_ids):
+        return out
+
+    for sid in public:
+        free = int(subnets[sid]["AvailableIpAddressCount"])
+        if free < ALB_FREE_IPS:
+            out.append(("FAIL", f"subnet {sid} has {free} free IPs; the load balancer needs at least {ALB_FREE_IPS} in each of its subnets"))
+        elif free < ALB_FREE_IPS * headroom:
+            out.append(("WARN", f"subnet {sid} has {free} free IPs; the load balancer needs {ALB_FREE_IPS} and adds nodes as it scales"))
+
+    peak = -(-max(0, tasks) * max_percent // 100) + max(0, extra_ips)
+    by_az: dict[str, int] = {}
+    for sid in task_ids:
+        az = subnets[sid].get("AvailabilityZone", "?")
+        reserve = ALB_FREE_IPS if sid in public else 0
+        by_az[az] = by_az.get(az, 0) + max(0, int(subnets[sid]["AvailableIpAddressCount"]) - reserve)
+    share = -(-peak // len(by_az)) if by_az else peak
+    for az, free in sorted(by_az.items()):
+        if free < share:
+            out.append(("FAIL", f"{az}: {free} free IPs for tasks, the rolling-deploy peak needs about {share} there "
+                                f"({peak} in all: {tasks} task(s) at {max_percent} % + {extra_ips} other)"))
+        elif free < share * headroom:
+            out.append(("WARN", f"{az}: {free} free IPs for tasks against a peak share of {share}; "
+                                f"less than {headroom:g}x headroom"))
+    if len(by_az) < 2:
+        out.append(("WARN", "the task subnets are in one availability zone: a zone outage or a full subnet stops every task"))
+    if not any(level == "FAIL" for level, _ in out):
+        total = sum(by_az.values())
+        out.append(("PASS", f"{total} free IPs for tasks across {len(by_az)} zone(s); peak need {peak} "
+                            f"({tasks} task(s) x {max_percent} % + {extra_ips} other)"))
+    return out
 
 
 # ---------------------------------------------------------------------------
