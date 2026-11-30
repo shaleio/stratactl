@@ -5,6 +5,11 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [1.8.0] — 2026-11-29
+
+The same code as 1.7.9, released on the shared sprint clock (Sprint 8 runs 2026-11-16 to 2026-11-29;
+`Major.Sprint.Patch`). 1.7.9 was cut the same day with a middle number from the previous sprint.
+
 ## [1.7.9] — 2026-11-29
 
 ### Module installs show a delivery notice, not an order-terms acceptance
