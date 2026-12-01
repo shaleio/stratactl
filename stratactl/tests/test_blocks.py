@@ -208,6 +208,63 @@ class TestValidation(Base):
         self.assertEqual(blocks.owner_id("uplot_blocks_facies_1794859200_a1b2", facies), facies["registry_module_id"])
 
 
+class TestAppsAndBridge(Base):
+    """StrataBI module schema 1.6.0: an html_app's front end is a package of kind "app"; a block may ask
+    for the page's inputs ("bridge": ["params"]) and nothing more."""
+
+    APP = {"kind": "app", "entry": "index.html", "assets": [], "schema": None, "example": None, "third_party": None}
+
+    def module(self, **app):
+        doc = {"module_id": "mailapp", "module_type": "html_app",
+               "lambdas": [{"function_id": "ui_handler", "handler": "h.handler", "runtime": "python3.12"}],
+               "app": {"entry": "app/index.html",
+                       "operations": [{"op": "state", "function_id": "ui_handler", "mode": "sync"}], **app}}
+        (self.root / "module.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    def app(self, **manifest):
+        return package(self.root, name="app", manifest={**self.APP, **manifest},
+                       files={"index.html": "<!doctype html><p>mail</p>"})
+
+    def test_kind_and_bridge_are_checked(self):
+        self.assertIn("'kind' must be one of block, app", self.problems(manifest={"kind": "aap"}))
+        self.assertIn("'bridge' may only be", self.problems(manifest={"bridge": ["params", "call"]}))
+        self.assertIn("'bridge' may only be", self.problems(manifest={"bridge": "params"}))
+        self.assertEqual(blocks.load(package(self.root, manifest={"bridge": ["params"]})).manifest["bridge"], ["params"])
+        with self.assertRaises(ManifestError) as ctx:
+            blocks.load(self.app(bridge=["params"]))
+        self.assertIn("'bridge' is for blocks", str(ctx.exception))
+
+    def test_an_html_app_bundle_ships_the_app_its_entry_names(self):
+        self.app()
+        self.module()
+        (pkg,) = blocks.load_bundle(self.root)
+        self.assertEqual((pkg.block, pkg.manifest["kind"]), ("app", "app"))
+
+    def test_an_html_app_bundle_that_does_not_match_is_refused(self):
+        self.module(entry="app/main.html")
+        self.app()
+        with self.assertRaises(ManifestError) as ctx:
+            blocks.load_bundle(self.root)
+        self.assertIn("app.entry names main.html", str(ctx.exception))
+        self.module(operations=[{"op": "state", "function_id": "nowhere", "mode": "sync"}])
+        with self.assertRaises(ManifestError) as ctx:
+            blocks.load_bundle(self.root)
+        self.assertIn("'nowhere', which is not in lambdas[]", str(ctx.exception))
+        self.module(entry="ui/index.html")
+        with self.assertRaises(ManifestError) as ctx:
+            blocks.load_bundle(self.root)
+        self.assertIn("blocks/ui/ is not in the bundle", str(ctx.exception))
+        self.assertIn("blocks/app is an app package that module.json app.entry does not name", str(ctx.exception))
+
+    def test_an_app_package_needs_an_html_app_module(self):
+        self.app()
+        (self.root / "module.json").write_text(json.dumps({"module_id": "x", "module_type": "microservices"}),
+                                               encoding="utf-8")
+        with self.assertRaises(ManifestError) as ctx:
+            blocks.load_bundle(self.root)
+        self.assertIn("is not an html_app", str(ctx.exception))
+
+
 class TestPublish(Base):
     def setUp(self):
         super().setUp()

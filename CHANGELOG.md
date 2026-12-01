@@ -5,6 +5,15 @@ versions follow the package version in `pyproject.toml`.
 
 ## [Unreleased]
 
+### Blocks: embedded-app packages and the params bridge (StrataBI module schema 1.6.0)
+- `block.json` may say `"kind": "app"`: the front end of an `html_app` module, published, hash-checked and
+  size-limited exactly like a block. Any other `kind` is refused (default `"block"`).
+- A block may ask for the page's inputs with `"bridge": ["params"]`; anything else under `bridge` is refused,
+  and an app package may not carry it (StrataBI gives an app the whole bridge).
+- A bundle whose `module.json` is an `html_app` must ship the package its `app.entry` names (`<block>/<file>`,
+  with that entry and `"kind": "app"`), no other app package, and operations that name its own `lambdas[]`.
+  Checked whenever a bundle's blocks are loaded (install, update, `stratactl blocks`).
+
 ## [1.8.0] — 2026-11-29
 
 The same code as 1.7.9, released on the shared sprint clock (Sprint 8 runs 2026-11-16 to 2026-11-29;

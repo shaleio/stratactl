@@ -26,8 +26,14 @@ raw_html block. In the bundle they are plain directories::
       "third_party": [{"name": "uPlot", "version": "1.6.32", "license": "MIT",
                        "files": ["assets/uPlot.iife.min.js", "assets/uPlot.min.css"],
                        "notice": "licenses/uPlot-LICENSE.txt",
-                       "source": "https://github.com/leeoniya/uPlot"}]
+                       "source": "https://github.com/leeoniya/uPlot"}],
+      "bridge": ["params"]                    optional: set / read the page's inputs (never "call")
     }
+
+An embedded application's front end (StrataBI module schema 1.6.0, module_type html_app) is packaged
+the same way, with "kind": "app" in its block.json; the module's module.json names it in app.entry
+("<block>/<entry file>"). It is published, hash-checked and size-limited exactly like a block, and
+StrataBI shows it only as an html_app tile, never as a raw_html block.
 
 Installing a module publishes each block version to the customer's own deployment::
 
@@ -71,6 +77,9 @@ VERSION_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 # Relative, every segment starting with a letter or digit: no "..", no leading "/", no dotfiles.
 PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$")
 HEIGHT_RE = re.compile(r"^\d+(\.\d+)?(px|vh|rem|em)$")
+
+KINDS = ("block", "app")               # block.json "kind" (default "block"); "app": an html_app front end
+BRIDGE = ("params",)                    # what a block may ask for on StrataBI's host bridge
 
 MAX_FILE_BYTES = 2 * 1024 * 1024       # the same limits StrataBI enforces when it reads a block
 MAX_PACKAGE_BYTES = 5 * 1024 * 1024
@@ -204,6 +213,15 @@ def load(block_dir: Path) -> BlockPackage:
     height = want("height", str, required=False)
     if height is not None and not HEIGHT_RE.match(height):
         problems.append(f"{MANIFEST}: 'height' must be a CSS length such as \"360px\" or \"50vh\"")
+    kind = manifest.get("kind", "block")
+    if kind not in KINDS:
+        problems.append(f"{MANIFEST}: 'kind' must be one of {', '.join(KINDS)} (got {kind!r})")
+    bridge = manifest.get("bridge")
+    if bridge is not None:
+        if kind == "app":
+            problems.append(f"{MANIFEST}: 'bridge' is for blocks; an app gets the whole bridge from StrataBI")
+        elif not (isinstance(bridge, list) and bridge and all(b in BRIDGE for b in bridge)):
+            problems.append(f"{MANIFEST}: 'bridge' may only be [\"params\"] (a block never calls a Lambda)")
 
     def path_of(key, value, extensions):
         if not isinstance(value, str) or not PATH_RE.match(value):
@@ -328,12 +346,53 @@ def load(block_dir: Path) -> BlockPackage:
 
 
 def load_bundle(bundle_dir: Path) -> list[BlockPackage]:
-    """Validate every block of a bundle. Two blocks may not share an id."""
+    """Validate every block of a bundle. Two blocks may not share an id, and an html_app module's
+    app.entry must name the bundle's app package (module.json beside blocks/, when there is one)."""
     packages = [load(d) for d in discover(bundle_dir)]
     ids = [p.block for p in packages]
     if len(set(ids)) != len(ids):
         raise ManifestError("two blocks in this bundle have the same id")
+    check_app(Path(bundle_dir) / "module.json", packages)
     return packages
+
+
+def check_app(module_json: Path, packages: list) -> None:
+    """An html_app module (StrataBI module schema 1.6.0) ships its front end as a package of kind "app"
+    and names it in app.entry; its operations name the module's own functions. Packages of kind "app"
+    belong to an html_app. Raises ManifestError listing every problem."""
+    apps = [p for p in packages if p.manifest.get("kind") == "app"]
+    try:
+        module = json.loads(module_json.read_text("utf-8")) if module_json.is_file() else None
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ManifestError(f"module.json is not valid JSON: {exc}") from exc
+    problems: list[str] = []
+    if not isinstance(module, dict) or module.get("module_type") != "html_app":
+        if apps and isinstance(module, dict):
+            problems.append(f"{BLOCKS_DIR}/{apps[0].block} is an app package (\"kind\": \"app\"), but module.json "
+                            "is not an html_app (module_type html_app, with app.entry naming it)")
+    else:
+        app = module.get("app") if isinstance(module.get("app"), dict) else {}
+        block, _, entry = str(app.get("entry") or "").partition("/")
+        pkg = next((p for p in packages if p.block == block), None)
+        if pkg is None:
+            problems.append(f"module.json app.entry names {block or '(nothing)'}/{entry}, but {BLOCKS_DIR}/{block or '?'}/ "
+                            "is not in the bundle")
+        else:
+            if pkg.manifest.get("kind") != "app":
+                problems.append(f"{BLOCKS_DIR}/{block}/{MANIFEST} needs \"kind\": \"app\" (module.json app.entry names it)")
+            if pkg.manifest.get("entry") != entry:
+                problems.append(f"module.json app.entry names {entry}, but {BLOCKS_DIR}/{block}/{MANIFEST} has "
+                                f"entry {pkg.manifest.get('entry')}")
+        for other in apps:
+            if other.block != block:
+                problems.append(f"{BLOCKS_DIR}/{other.block} is an app package that module.json app.entry does not name")
+        functions = {str(f.get("function_id")) for f in module.get("lambdas") or [] if isinstance(f, dict)}
+        for op in app.get("operations") or []:
+            if isinstance(op, dict) and op.get("function_id") not in functions:
+                problems.append(f"module.json app.operations: {op.get('op')!r} names function "
+                                f"{op.get('function_id')!r}, which is not in lambdas[]")
+    if problems:
+        raise ManifestError("the html_app front end is not valid:\n  - " + "\n  - ".join(problems))
 
 
 # --------------------------------------------------------------------------- #
