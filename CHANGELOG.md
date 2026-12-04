@@ -3,7 +3,17 @@
 All notable changes to StrataCTL. Format loosely follows Keep a Changelog;
 versions follow the package version in `pyproject.toml`.
 
-## [Unreleased]
+## [1.9.0] — 2026-12-04
+
+### Install a module you built: `stratactl install ./my-module` (or `./bundle.zip`), and `update`
+- Builds the bundle from the module's directory (or takes your zip): an allow-list of files (the installer
+  manifest, `module.json`, `llm_context.txt`, `README.md`, `tofu/`, `blocks/`, `sample/`, `config/`), never
+  Terraform state, tfvars, `.env`, keys or `strata.yaml`; symlinks refused; a reproducible zip (same files,
+  same SHA-256). Uploads it to your own artifact location and runs the normal install, with no StrataHQ call.
+- Says what it is: "built by you ... unsigned, sha256 ...". A deployment that requires signed bundles refuses
+  it unless `STRATA_ALLOW_UNSIGNED=1`; a manifest that claims a StrataHQ licence is refused; a different bundle
+  already stored for the same version needs confirmation; a module with `scripts/build.sh` and no `tofu/pkg`
+  stops with a hint to build first. `install.schema.json` is read from the module directory.
 
 ### Blocks: embedded-app packages and the params bridge (StrataBI module schema 1.6.0)
 - `block.json` may say `"kind": "app"`: the front end of an `html_app` module, published, hash-checked and
