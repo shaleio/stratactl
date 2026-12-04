@@ -34,7 +34,7 @@ def signature_required(settings, source_kind: str) -> bool:
     return source_kind == KIND_STRATAHQ and bool(settings.hq.public_key)
 
 
-def _resolve_tfvars(module_id: str) -> dict:
+def _resolve_tfvars(module_id: str, extra_dirs: Optional[list] = None) -> dict:
     """Render the customer's `strata init` values (from strata.yaml) as a JSON-able
     tfvars dict for the runner. Returns {} if nothing is configured. Never fatal —
     an install shouldn't die because tfvars couldn't be rendered."""
@@ -48,7 +48,7 @@ def _resolve_tfvars(module_id: str) -> dict:
             return tfv.render_json(stratabi_schema(), config)
         from strata.install import modules as mod_discovery
         schema = mod_discovery.discover(
-            module_id, search_dirs=[Path.cwd(), Path.cwd() / "infra"]
+            module_id, search_dirs=[*(extra_dirs or []), Path.cwd(), Path.cwd() / "infra"]
         )
         return tfv.render_module_json(schema, config, module_id) if schema else {}
     except Exception as exc:  # noqa: BLE001
@@ -81,7 +81,7 @@ def _confirm(prompt: str, assume_yes: bool) -> bool:
 
 
 def _prepare_tfvars(sess, bucket: str, *, action: str, module_id: str, env_name: str,
-                    reconfigure: bool, assume_yes: bool) -> None:
+                    reconfigure: bool, assume_yes: bool, extra_dirs: Optional[list] = None) -> None:
     """Decide what configuration the runner gets, BEFORE anything is launched.
 
     * Environment values (network + identity — envstore.ENV_KEYS) live once per env at
@@ -116,7 +116,7 @@ def _prepare_tfvars(sess, bucket: str, *, action: str, module_id: str, env_name:
         print(f"env: {env_label} — network preflight OK")
 
     if action == "install" or reconfigure:
-        rendered = _resolve_tfvars(module_id)
+        rendered = _resolve_tfvars(module_id, extra_dirs) if extra_dirs else _resolve_tfvars(module_id)
         new_env, new_mod = envstore.split(rendered)
         candidate, write_env = env_cfg, False
 
@@ -171,7 +171,8 @@ def _recorded_binding(sess, settings, module_id: str, version: str) -> Optional[
 def launch(settings: Settings, *, action: str, module_spec: str, version: str,
            cli_source: Optional[str] = None, module_id_override: Optional[str] = None,
            assume_yes: bool = False, env_name: str = "dev", reconfigure: bool = False,
-           allow_replace: bool = False, expect_module: Optional[str] = None) -> int:
+           allow_replace: bool = False, expect_module: Optional[str] = None,
+           local_bundle=None) -> int:
     """expect_module: the only manifest module_id this install may deploy (the runner refuses any
     other bundle). `stratactl dev install` sets it, so an arbitrary --source cannot be deployed
     and recorded as the Developer Edition data plane."""
@@ -179,7 +180,14 @@ def launch(settings: Settings, *, action: str, module_spec: str, version: str,
     account = aws_session.account_id(sess)
     bucket = settings.resolved_bucket(account)
 
-    src = resolve_source(module_spec, settings, cli_source)
+    if local_bundle is not None and action in ("install", "update"):
+        # A module you built yourself: same customer-bucket location `customer_s3` installs read, no StrataHQ.
+        from strata.artifacts.local import artifact_key
+        from strata.artifacts.source import KIND_CUSTOMER, SourceSpec
+        src = SourceSpec(kind=KIND_CUSTOMER, module_id=local_bundle.module_id)
+        module_id_override, version = local_bundle.module_id, local_bundle.version
+    else:
+        src = resolve_source(module_spec, settings, cli_source)
     # A public/explicit-URL spec derives its module_id from the URL filename, which
     # need not match the real module (e.g. a GitHub release asset). Callers that know
     # the true id (the dev-edition install command) pass it explicitly.
@@ -252,6 +260,27 @@ def launch(settings: Settings, *, action: str, module_spec: str, version: str,
         if src.sha256:
             artifact_env["STRATA_ARTIFACT_SHA256"] = src.sha256
         print(f"public source: {module_id}@{version} ({src.public_url})")
+    elif local_bundle is not None:
+        if signature_required(settings, src.kind):   # refuse before anything is uploaded
+            raise StrataError(
+                f"{module_id}@{version} is a local bundle you built, so it is unsigned, and this deployment "
+                "requires signed bundles. Nothing was uploaded or launched. If you accept an unsigned bundle "
+                "you built yourself, re-run with STRATA_ALLOW_UNSIGNED=1.")
+        key = artifact_key(local_bundle)
+        s3 = sess.client("s3")
+        try:
+            have = s3.head_object(Bucket=bucket, Key=key).get("Metadata", {}).get("sha256")
+        except Exception:  # noqa: BLE001 - not there yet
+            have = None
+        if have and have != local_bundle.sha256 and not _confirm(
+                f"s3://{bucket}/{key} already holds a different bundle for this version. Overwrite it?", assume_yes):
+            raise StrataError("aborted - the stored bundle is unchanged. Bump the module version, or confirm.")
+        with open(local_bundle.zip_path, "rb") as fh:
+            s3.put_object(Bucket=bucket, Key=key, Body=fh, ContentType="application/zip",
+                          Metadata={"sha256": local_bundle.sha256})
+        print(local_bundle.notice)
+        print(f"uploaded s3://{bucket}/{key}")
+        artifact_env = {"STRATA_ARTIFACT_S3": f"s3://{bucket}/{key}", "STRATA_ARTIFACT_SHA256": local_bundle.sha256}
     else:  # customer_s3
         uri = src.customer_s3_uri or f"s3://{bucket}/artifacts/{module_id}/{version}/module.zip"
         artifact_env = {"STRATA_ARTIFACT_S3": uri}
@@ -266,7 +295,9 @@ def launch(settings: Settings, *, action: str, module_spec: str, version: str,
     # Configuration for the ephemeral runner (install/update; destroy reuses what's stored).
     if action in ("install", "update"):
         _prepare_tfvars(sess, bucket, action=action, module_id=module_id, env_name=env_name,
-                        reconfigure=reconfigure, assume_yes=assume_yes)
+                        reconfigure=reconfigure, assume_yes=assume_yes,
+                        extra_dirs=([Path(local_bundle.source)] if local_bundle is not None
+                                    and Path(local_bundle.source).is_dir() else None))
 
     job = jobs.create(sess, settings.customer.jobs_table,
                       action=action, module_id=module_id, version=version)

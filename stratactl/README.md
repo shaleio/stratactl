@@ -45,6 +45,7 @@ What you can deploy is governed by your own IAM in the target account.
 stratactl init                            # configure a deployment (writes strata.yaml + tfvars)
 stratactl fetch-runtime --version 1.0.0   # pull the account-entitled runtime wheel -> ./dist (verified)
 stratactl install <module>                # entitlement -> runner -> tofu apply, in your account
+stratactl install ./my-module            # a module you built (directory or .zip): unsigned, no StrataHQ
 stratactl install-stratabi                # install the StrataBI platform (Enterprise)
 stratactl install-stratabi-dev            # install the Developer/Community edition
 stratactl update <module> --to <version>
@@ -54,6 +55,13 @@ stratactl logs <job-id>                   # tail/replay a runner build
 stratactl dashboards push <file>          # validate + upload a dashboard (StrataBI Enterprise)
 stratactl dashboards pull|list|diff       # dashboards-as-code: git-sync the registered set (Enterprise)
 ```
+
+A path installs a module you built yourself: stratactl stages an allow-list of the directory (`stratabi-module.json`, `module.json`,
+`llm_context.txt`, `tofu/`, `blocks/`, `sample/`, `config/`; never state, `*.tfvars`, `.env` or keys), zips it reproducibly,
+uploads it to `s3://<your bucket>/artifacts/<module_id>/<version>/module.zip` and installs it through the same runner. It
+needs no StrataHQ and no entitlement. The bundle is **unsigned and built by you**, and stratactl says so: a deployment that
+requires signed bundles refuses it before uploading anything unless `STRATA_ALLOW_UNSIGNED=1`, and a manifest that claims a
+StrataHQ licence is refused. Run the module's `scripts/build.sh` first if it has one.
 
 `--source stratahq` (default) fetches a signed bundle from Shaleio's control plane;
 `--source customer_s3` installs from your own bucket (offline / air-gapped).

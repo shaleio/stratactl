@@ -1,7 +1,9 @@
+from strata.artifacts import local as local_bundle
 from strata.commands import _common
 
 
 def run(settings, args) -> int:
+    bundle = local_bundle.prepare(args.module) if local_bundle.is_local_spec(args.module) else None
     return _common.launch(
         settings,
         action="install",
@@ -12,4 +14,5 @@ def run(settings, args) -> int:
         env_name=getattr(args, "env", None) or "dev",
         reconfigure=getattr(args, "reconfigure", False),
         allow_replace=getattr(args, "allow_replace", False),
+        local_bundle=bundle,
     )

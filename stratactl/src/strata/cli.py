@@ -37,7 +37,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _dev.add_parser(sub)
 
     sp = sub.add_parser("install", help="Install a module.")
-    sp.add_argument("module", help="Module id (or 'source/module', or an s3:// URI).")
+    sp.add_argument("module", help="Module id (or 'source/module', an s3:// URI, or a path to a module you built: a directory or .zip).")
     sp.add_argument("--env", default="dev", help="Target environment label (maps to profile/conventions).")
     sp.add_argument("--to", dest="version", default="latest", help="Module version (default: latest).")
     sp.add_argument("--yes", action="store_true", help="Skip confirmation; auto-approve apply.")
