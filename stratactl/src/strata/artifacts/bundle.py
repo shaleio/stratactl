@@ -23,10 +23,27 @@ MAX_BUNDLE_BYTES = 256 * 1024 * 1024   # 256 MB cap
 MAX_FILES = 5000
 
 
+class _HttpsRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise ArtifactError("the download was redirected away from https; refused")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_https_only = urllib.request.build_opener(_HttpsRedirects)
+
+
+def open_https(url: str, timeout: int = 60):
+    """Open an https URL, following redirects to https only."""
+    if not url.lower().startswith("https://"):
+        raise ArtifactError("a bundle is downloaded over https only")
+    return _https_only.open(url, timeout=timeout)
+
+
 def download_url(url: str, dest: Path, timeout: int = 60) -> Path:
-    """Download a presigned (or any) URL to dest. Never logs the URL."""
+    """Download a presigned (or any) https URL to dest, following redirects to https only. Never logs the URL."""
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp, open(dest, "wb") as fh:
+        with open_https(url, timeout=timeout) as resp, open(dest, "wb") as fh:
             total = 0
             while chunk := resp.read(1024 * 256):
                 total += len(chunk)

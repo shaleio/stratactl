@@ -19,6 +19,10 @@ SUCCEEDED = "SUCCEEDED"
 FAILED = "FAILED"
 TERMINAL = {SUCCEEDED, FAILED}
 
+# The STRATA_ACTION an uninstall is started with. A runner from before the data check deletes whatever "uninstall"
+# names without looking, and it may be baked into an image; it refuses an action it does not know.
+CHECKED_UNINSTALL = "uninstall_checked"
+
 
 @dataclass
 class Job:

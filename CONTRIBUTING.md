@@ -8,8 +8,8 @@ accepted under Apache-2.0.
 - By submitting a contribution you certify you have the right to license it under
   Apache-2.0 (DCO-style intent).
 - Keep the licensing boundary: this repo covers the **CLI + StrataCI bootstrap runner
-  only**. Do not add StrataBI Enterprise, StrataHQ, or commercial-module source here.
-- Developer Edition paths must remain **HQ-free** (no StrataHQ entitlement call).
+  only**. Do not add StrataBI Platform, StrataHQ, or commercial-module source here.
+- StrataBI SDK paths must remain **HQ-free** (no StrataHQ entitlement call).
 
 ## Development
 

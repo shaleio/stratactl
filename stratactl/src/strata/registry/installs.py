@@ -13,6 +13,9 @@ from strata.errors import RegistryError
 
 INSTALLED = "INSTALLED"
 REMOVED = "REMOVED"
+REMOVING = "REMOVING"            # an uninstall has started to delete things
+REMOVE_FAILED = "REMOVE_FAILED"  # it stopped part way: run the uninstall again
+LIVE = (INSTALLED, REMOVING, REMOVE_FAILED)   # still owns resources, and a state object
 
 
 def _table(session, table_name: str):
@@ -76,14 +79,24 @@ def get(session, table_name: str, module_id: str) -> Optional[dict[str, Any]]:
 
 def list_all(session, table_name: str) -> list[dict[str, Any]]:
     try:
-        return _table(session, table_name).scan().get("Items", [])
+        table, items, start = _table(session, table_name), [], None
+        while True:
+            page = table.scan(**({"ExclusiveStartKey": start} if start else {}))
+            items += page.get("Items", [])
+            start = page.get("LastEvaluatedKey")
+            if not start:
+                return items
     except Exception as exc:
         raise RegistryError(f"could not list installs: {exc}") from exc
 
 
 def mark_removed(session, table_name: str, module_id: str, job_id: Optional[str] = None) -> None:
+    set_status(session, table_name, module_id, REMOVED, job_id=job_id)
+
+
+def set_status(session, table_name: str, module_id: str, status: str, job_id: Optional[str] = None) -> None:
     expr = "SET #s = :s, updated_at = :u"
-    vals: dict[str, Any] = {":s": REMOVED, ":u": _now()}
+    vals: dict[str, Any] = {":s": status, ":u": _now()}
     if job_id:
         expr += ", last_job = :j"
         vals[":j"] = job_id
@@ -95,4 +108,4 @@ def mark_removed(session, table_name: str, module_id: str, job_id: Optional[str]
             ExpressionAttributeNames={"#s": "status"},
         )
     except Exception as exc:
-        raise RegistryError(f"could not mark {module_id} removed: {exc}") from exc
+        raise RegistryError(f"could not mark {module_id} {status}: {exc}") from exc

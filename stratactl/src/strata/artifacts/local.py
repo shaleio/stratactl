@@ -28,7 +28,7 @@ from strata.errors import ArtifactError
 
 MANIFEST = "stratabi-module.json"
 MANIFEST_DIRS = (".", "stratahq-bundle")      # where the installer manifest may live in a module directory
-TOP_FILES = ("module.json", "llm_context.txt", "README.md")
+TOP_FILES = ("module.json", "install.schema.json", "llm_context.txt", "README.md")
 TOP_DIRS = ("tofu", "blocks", "sample", "config")
 SKIP_DIRS = {".terraform", "__pycache__", ".git", "node_modules"}
 

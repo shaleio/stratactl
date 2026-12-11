@@ -1,40 +1,49 @@
-"""The sandbox state backend uses the runner's credentials, not the deploy role's: the deploy role
-is denied StrataCI's own bucket and tables, so `tofu init` was refused reading the sandbox's state
-(seen in the sandbox go-live, 2026-11-19)."""
+"""The sandbox state backend runs with the deploy session in OpenTofu's environment: no credentials
+are written to any file (R2, 2026-12-09: the runner's own credentials sat in the module's folder,
+readable by the module's code with file()). The deploy session reaches only its own state key and
+lock (its session tags and session policy)."""
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-import boto3
-
-from strata.runner import sandbox_runner
+from strata.runner import sandbox_guard, sandbox_runner
 
 
 class StateBackendTest(unittest.TestCase):
-    def test_init_passes_the_runner_credentials_to_the_backend_only(self):
-        session = boto3.Session(aws_access_key_id="AKIARUNNER", aws_secret_access_key="runner-secret",
-                                aws_session_token="runner-token", region_name="us-east-1")
+    def test_init_writes_no_credentials_and_uses_the_deploy_session_only(self):
         calls = []
         cfg = {"bucket": "strataci-1-us-east-1", "region": "us-east-1", "locks": "strataci_tf_locks"}
-        deploy_env = {"AWS_ACCESS_KEY_ID": "AKIADEPLOY"}
+        deploy_env = {"AWS_ACCESS_KEY_ID": "AKIADEPLOY", "AWS_SECRET_ACCESS_KEY": "deploy-secret", "AWS_SESSION_TOKEN": "t"}
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch("strata.runner.main._tofu", lambda args, cwd, env=None: calls.append((args, env))):
-            sandbox_runner._init(Path(d), cfg, "sandbox/stratabi/x_facies_1_abcd/terraform.tfstate", deploy_env, session)
-            args, env = calls[0]
-            creds = Path(d) / "zz-strataci-state.s3.tfbackend"
-            text = creds.read_text()
-            self.assertIn('access_key = "AKIARUNNER"', text)
-            self.assertIn('token = "runner-token"', text)
-            self.assertIn(f"-backend-config={creds.name}", args)
-            self.assertIn("-backend-config=workspace_key_prefix=sandbox/workspaces", args)
-            self.assertIs(env, deploy_env)          # the providers keep the deploy role
-            self.assertNotIn("runner-secret", " ".join(args))   # never on the command line
+            sandbox_runner._init(Path(d), cfg, "sandbox/stratabi/x_facies_1_abcd/terraform.tfstate", deploy_env)
+            self.assertEqual(sorted(os.listdir(d)), [], "init writes nothing into the module's folder")
+        args, env = calls[0]
+        self.assertIs(env, deploy_env)
+        self.assertIn("-backend-config=key=sandbox/stratabi/x_facies_1_abcd/terraform.tfstate", args)
+        joined = " ".join(args)
+        for secret in ("AKIA", "deploy-secret", "access_key", "secret_key", "token"):
+            self.assertNotIn(secret, joined)
 
-    def test_bootstrap_limits_the_runner_to_sandbox_lock_keys(self):
-        tf = Path(sandbox_runner.__file__).parents[1].joinpath("bootstrap", "infra", "sandbox.tf").read_text()
-        self.assertIn('"dynamodb:LeadingKeys" = ["${aws_s3_bucket.strataci.bucket}/sandbox/*"]', tf)
-        self.assertIn('Sid      = "NotStrataCIsOwn"', tf)  # the deploy role still never touches StrataCI
+    def test_no_backend_credential_file_helper_remains(self):
+        self.assertFalse(hasattr(sandbox_runner, "_backend_credentials"))
+
+    def test_tofu_gets_the_deploy_session_and_nothing_else_from_the_build(self):
+        build = {"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": "/v2/credentials/abc", "AWS_ACCESS_KEY_ID": "AKIARUNNER",
+                 "AWS_SECRET_ACCESS_KEY": "runner-secret", "AWS_SESSION_TOKEN": "runner-token", "STRATA_ARTIFACT_S3": "s3://x",
+                 "STRATA_PKG": "evil", "CODEBUILD_BUILD_ID": "p:1", "AWS_PROFILE": "x", "PATH": "/usr/bin", "HOME": "/root"}
+        creds = {"AccessKeyId": "AKIADEPLOY", "SecretAccessKey": "deploy-secret", "SessionToken": "deploy-token"}
+        with mock.patch.dict(os.environ, build, clear=True):
+            env = sandbox_guard.tofu_env(creds, "us-east-1")
+        self.assertEqual(env["AWS_ACCESS_KEY_ID"], "AKIADEPLOY")
+        self.assertEqual(env["AWS_SESSION_TOKEN"], "deploy-token")
+        self.assertEqual(env["AWS_EC2_METADATA_DISABLED"], "true")
+        self.assertEqual(env["PATH"], "/usr/bin")
+        for k in ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "STRATA_ARTIFACT_S3", "STRATA_PKG", "CODEBUILD_BUILD_ID", "AWS_PROFILE"):
+            self.assertNotIn(k, env)
+        self.assertNotIn("runner-secret", " ".join(env.values()))
 
 
 if __name__ == "__main__":

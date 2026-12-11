@@ -171,6 +171,10 @@ def add_planguard_parser(sub) -> None:
                                        "plan touches anything outside the Facies boundary (same check as the runner).")
     pg.add_argument("--name-prefix", help="The StrataBI deployment's name_prefix (default: the plan's name_prefix "
                                           "variable, else 'stratabi'). Lambda functions must be named <name_prefix>-….")
+    pg.add_argument("--sandbox-boundary-arn",
+                    help="For a sandbox bundle (a manifest with a 'sandbox' block): the sandbox permissions boundary's "
+                         "ARN. Then also fail if the plan reaches outside the sandbox namespace, IAM path, boundary or "
+                         "tags (the StrataCI sandbox runner's guard; TRUST-MODEL.md, invariant 1).")
     pg.add_argument("--allow-foreign-functions", action="store_true",
                     help="Report, but don't fail, Lambda functions named outside <name_prefix>-… (StrataBI will not "
                          "call them unless its operator lists them in extra_invoke_functions).")
@@ -223,6 +227,21 @@ def run_planguard(settings, args) -> int:
                 raise StrataError(str(exc)) from exc
             print(f"facies guard: OK — every planned change is inside the boundary of {m.module_id} "
                   f"(state key {m.state_key})")
+            if m.sandbox:
+                from strata.runner import sandbox_guard
+
+                boundary = getattr(args, "sandbox_boundary_arn", None)
+                if not boundary:
+                    raise StrataError("a sandbox bundle needs --sandbox-boundary-arn (the sandbox permissions boundary) "
+                                      "so the plan can be checked against the sandbox guard rails")
+                cfg = {"platform_prefix": getattr(args, "name_prefix", None) or planguard.name_prefix_of(plan),
+                       "boundary": boundary}
+                try:
+                    ctx = sandbox_guard.context(cfg, m, m.sandbox["owner"])
+                    sandbox_guard.check_plan(plan, ctx)
+                except RuntimeError as exc:
+                    raise StrataError(str(exc)) from exc
+                print(f"sandbox guard: OK — every planned change is in {ctx.name_prefix}…, under {ctx.iam_path}, tagged")
         else:
             print(f"facies guard: {m.module_id} is not a Facies bundle; nothing further to check")
     return 0

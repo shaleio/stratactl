@@ -57,7 +57,7 @@ class InstallSchema:
 
 
 # --------------------------------------------------------------------------- #
-# StrataBI Enterprise / Developer core installation schema.
+# StrataBI Platform / StrataBI SDK installation schema.
 #
 # Covers the four Terraform variables that have no default (vpc_id,
 # public_subnet_ids, private_subnet_ids, stratabi_image) plus the values a new
@@ -77,9 +77,9 @@ STRATABI_SCHEMA = InstallSchema(
               tfvar="region", default="us-east-1", required=True, validator="aws_region"),
         Field("installation", "organization", "Organization name (label only)",
               tfvar=None, default="", help="recorded in the config; not a Terraform variable"),
-        Field("installation", "edition", "Edition",
-              tfvar=None, type="enum", choices=["enterprise", "developer"], default="enterprise",
-              help="enterprise = licensed; developer = source-available community edition"),
+        Field("installation", "edition", "Product",
+              tfvar=None, type="enum", choices=["platform", "sdk"], default="platform",
+              help="platform = StrataBI Platform (licensed); sdk = StrataBI SDK (source-available)"),
         Field("installation", "domain", "Public domain (optional, informational)",
               tfvar="domain_name", default="", validator="domain",
               help="DNS is managed outside this module; leave blank if none"),
@@ -132,7 +132,7 @@ STRATABI_SCHEMA = InstallSchema(
         Field("features", "rbac_bootstrap_admin", "Bootstrap admin user id (always-admin while RBAC is on)",
               tfvar="rbac_bootstrap_admin", default="", when=("enable_rbac", True)),
         Field("features", "enable_ai", "Enable the AI dashboard builder (needs Bedrock access)?",
-              tfvar="enable_ai", type="bool", default=True),
+              tfvar="enable_ai", type="bool", default=False),
 
         # security (the opt-in AWS-native integrations)
         Field("security", "enable_guardduty", "Enable Amazon GuardDuty? (AWS bills this)",

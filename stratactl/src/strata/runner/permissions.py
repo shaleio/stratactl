@@ -12,6 +12,7 @@ move to multiple managed policy ARNs (v2) — `policy_too_large` flags that.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Optional
 
 from strata.artifacts.manifest import Manifest
@@ -20,17 +21,18 @@ SESSION_POLICY_MAX = 2048
 
 
 def build_session_policy(manifest: Manifest, *, state_bucket: Optional[str] = None,
-                         lock_table: Optional[str] = None) -> dict[str, Any]:
+                         lock_table: Optional[str] = None, state_key: Optional[str] = None) -> dict[str, Any]:
     statements: list[dict[str, Any]] = []
 
     # (1) mandatory tofu state-backend access (S3 state object + Dynamo lock)
+    # Its own state object only: another module's state decides what that module's uninstall deletes.
     if state_bucket:
         statements.append({
             "Sid": "StateBackendS3",
             "Effect": "Allow",
             "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject",
                        "s3:ListBucket", "s3:GetBucketLocation"],
-            "Resource": [f"arn:aws:s3:::{state_bucket}", f"arn:aws:s3:::{state_bucket}/*"],
+            "Resource": [f"arn:aws:s3:::{state_bucket}", f"arn:aws:s3:::{state_bucket}/{state_key or '*'}"],
         })
     if lock_table:
         statements.append({
@@ -51,7 +53,7 @@ def build_session_policy(manifest: Manifest, *, state_bucket: Optional[str] = No
                 "Resource": entry.get("resources", ["*"]),
             })
         elif isinstance(entry, str):
-            # legacy/broad: whole-service wildcard (Shaleio-internal modules only)
+            # simple form: whole-service wildcard on "*" (main pipeline; sandboxes use sandbox_session)
             statements.append({
                 "Sid": _sid(entry),
                 "Effect": "Allow",
@@ -75,6 +77,20 @@ def policy_json(manifest: Manifest, **kw) -> str:
 
 def policy_too_large(manifest: Manifest, **kw) -> bool:
     return len(policy_json(manifest, **kw)) > SESSION_POLICY_MAX
+
+
+def _iam_match(pattern: str, value: str, flags: int = 0) -> bool:
+    return re.fullmatch(re.escape(pattern).replace(r"\*", ".*").replace(r"\?", "."), value, flags) is not None
+
+
+def allows(manifest: Manifest, action: str, arn: str) -> bool:
+    """Whether the module's declared permissions cover `action` on `arn`. The simple form (or nothing declared)
+    runs as the whole deploy role, so it covers everything that role may do."""
+    if not manifest.permissions_are_scoped:
+        return True
+    return any(any(_iam_match(a, action, re.I) for a in entry["actions"])
+               and any(_iam_match(r, arn) for r in entry.get("resources", ["*"]))
+               for entry in manifest.required_permissions)
 
 
 def _sid(service: str) -> str:

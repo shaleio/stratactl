@@ -1,6 +1,6 @@
 """The Official Module delivery notice: shown before an install/update, confirmed by the
 operator (or --yes / env), and sent to StrataHQ as `delivery_notice` — not an acceptance of
-separate terms (Standard Order Terms v1.2, Section 12.6)."""
+separate terms (Standard Order Terms v1.3, Section 12.6)."""
 import io
 import sys
 
@@ -17,7 +17,7 @@ class _Tty(io.StringIO):
 
 def _notice(**kw):
     return delivery.confirm_delivery(module_id="stratachat", version="1.8.1",
-                                     account_id="063876841308", **kw)
+                                     account_id="111122223333", **kw)
 
 
 def test_notice_names_the_order_documents_not_the_old_terms(capsys, monkeypatch):
@@ -25,7 +25,7 @@ def test_notice_names_the_order_documents_not_the_old_terms(capsys, monkeypatch)
     monkeypatch.delenv("STRATA_ACCEPT_ORDER_FORM", raising=False)
     block = _notice(assume_yes=True)
     out = capsys.readouterr().out
-    assert "Standard Order Terms v1.2, Section 12" in out and "Commercial License" in out
+    assert "Standard Order Terms v1.3, Section 12" in out and "Commercial License" in out
     assert delivery.TERMS_URL in out
     assert "module-order-terms" not in out and "acceptance" not in out.lower()
     assert block["confirmed"] is True and block["confirmed_by"] == "cli:--yes"
@@ -64,7 +64,7 @@ def test_interactive_confirmation(reply, ok, monkeypatch):
 
 
 def test_fetch_notice_is_shown_not_asked(capsys):
-    block = delivery.fetch_notice(module_id="stratamcp", version="latest", account_id="063876841308")
+    block = delivery.fetch_notice(module_id="stratamcp", version="latest", account_id="111122223333")
     err = capsys.readouterr().err
     assert "Fetching module: stratamcp" in err and delivery.TERMS_URL in err
     assert block["confirmed"] is False and block["confirmed_by"] == ""
@@ -82,7 +82,7 @@ def test_client_sends_delivery_notice_and_no_acceptance(monkeypatch):
 
     monkeypatch.setattr(client, "_send", fake_send)
     hq = type("HQ", (), {"endpoint": "https://hq.example/v1", "token": "t"})()
-    client.check_entitlement(hq, "063876841308", "stratachat", "1.8.1", action="fetch",
+    client.check_entitlement(hq, "111122223333", "stratachat", "1.8.1", action="fetch",
                              delivery_notice={"confirmed": False, "notice_version": "2"})
     assert sent["action"] == "fetch" and sent["delivery_notice"]["notice_version"] == "2"
     assert "order_acceptance" not in sent

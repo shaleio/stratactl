@@ -1,24 +1,31 @@
 # ============================================================================
 # StrataCTL version-controlled defaults.
 #
-# This is the ONLY place the production StrataHQ literals live. Everything else
-# in the codebase reads the resolved Settings object from strata.config.provider.
+# The codebase reads the resolved Settings object from strata.config.provider.
 # Any layer (CLI flag > env > local file > SSM/Secrets > this file) overrides it.
+# No StrataHQ location is packaged: your Shaleio onboarding gives you the endpoint.
 # ============================================================================
 
 [hq]
-endpoint        = "https://hq.shaleio.com/v1"
-artifact_bucket = "stratahq-artifacts-prod"
+# The StrataHQ entitlement endpoint, from your onboarding (https://<stratahq-host>/v1). Needed for
+# licensed modules only; `stratactl dev` and bundles you built do not use it. Set one of:
+#   STRATA_HQ_ENDPOINT              environment
+#   [hq] endpoint = "..."           ./.stratactl.toml or ~/.stratactl/config.toml
+#   /strataci/hq/endpoint           SSM parameter in your account
+endpoint        = ""
+# Shown by `stratactl init` only: downloads use the signed links StrataHQ returns. Optional (STRATA_HQ_BUCKET).
+artifact_bucket = ""
 region          = "us-east-1"
 auth            = "license_token"   # how the CLI authenticates to the entitlement API
 # token is NOT stored here — supply via env (STRATA_HQ_TOKEN), local config, or SSM.
 # Optional: a stable CDN URL serving the StrataHQ discovery doc. If set, the CLI
 # resolves endpoint/bucket from it (so HQ can migrate without a client update).
 discovery_url   = ""
-# StrataHQ's bundle-signing PUBLIC key (base64 DER; public, safe to ship). With it set, every
-# StrataHQ bundle must carry a valid signature: the runner refuses unsigned or tampered ones.
+# StrataHQ's bundle-signing PUBLIC key (base64 DER; public, safe to ship). Every StrataHQ bundle must
+# carry a valid signature: unsigned or tampered ones are refused, and so is everything from StrataHQ
+# while this is empty. A release is not built without it (.github/workflows/release.yml).
 # Source: the signing key StrataHQ publishes (PEM -> base64 DER).
-public_key      = ""
+public_key      = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuje1Aj+uPEBumuy7M3F0JmDPrgN4wzp2jJXkr0CM+0H4Mjn81wbxz34LRirGEEJyTCwMH+cClIILX0QWkmMFCw=="
 # StrataHQ's account-binding PUBLIC key (base64 DER; public). With it set, the runner checks that
 # a bundle StrataHQ served was issued to the installing account, and refuses a StrataHQ-licensed
 # bundle (manifest "license": "stratahq") that carries no binding for that account.

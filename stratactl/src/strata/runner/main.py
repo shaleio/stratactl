@@ -23,6 +23,7 @@ import boto3
 from strata.artifacts import bundle, manifest as manifest_
 from strata.registry import installs, jobs
 from strata.runner import sensitive
+from strata.runner.teardown import Stopped
 
 
 def _env(name: str, default: str | None = None, required: bool = False) -> str | None:
@@ -121,10 +122,11 @@ def _guard_facies(tofu_dir: Path, env: dict | None, block: dict) -> None:
           + (f" (declared shared: {', '.join(shared)})" if shared else ""), flush=True)
 
 
-def _scoped_deploy_env(session, m, region: str, state_bucket: str, lock_table: str) -> dict | None:
-    """Decision A: assume the deploy role with a session policy derived from the
-    module manifest, so tofu runs with module-scoped least privilege. Returns an
-    env dict (for the tofu subprocess) or None to use the runner's own creds."""
+def _scoped_deploy_env(session, m, region: str, state_bucket: str, lock_table: str, state_key: str) -> dict | None:
+    """Decision A (the main pipeline): assume the deploy role with a session policy derived from the
+    module manifest, so tofu runs with module-scoped least privilege. Returns an env dict (for the
+    tofu subprocess) or None to use the runner's own creds. Sandbox deploys never come here: they
+    always get a namespace-scoped session policy (runner/sandbox_session.py)."""
     role_arn = os.environ.get("STRATA_DEPLOY_ROLE_ARN")
     if not role_arn:
         print("runner: STRATA_DEPLOY_ROLE_ARN unset — running tofu with runner credentials (unscoped).", flush=True)
@@ -140,17 +142,19 @@ def _scoped_deploy_env(session, m, region: str, state_bucket: str, lock_table: s
     if m.permissions_are_scoped:
         # Third-party / structured: narrow the broad deploy role to exactly what the
         # module declared, via an inline session policy.
-        if permissions.policy_too_large(m, state_bucket=state_bucket, lock_table=lock_table):
+        if permissions.policy_too_large(m, state_bucket=state_bucket, lock_table=lock_table, state_key=state_key):
             raise RuntimeError("module session policy exceeds the inline limit; "
                                "split required_permissions into managed policies (v2).")
         assume_kwargs["Policy"] = permissions.policy_json(
-            m, state_bucket=state_bucket, lock_table=lock_table)
+            m, state_bucket=state_bucket, lock_table=lock_table, state_key=state_key)
         note = f"module-scoped session policy ({len(m.required_permissions)} declared grant(s))"
     else:
-        # Simple form = Shaleio-internal / first-party per the manifest contract. Its
-        # broad service:* grants don't fit an inline session policy, and scoping a
-        # trusted, signed first-party bundle adds little — assume the FULL deploy role.
-        note = "full deploy role (first-party simple permissions — no session-policy narrowing)"
+        # Simple form (service names) or nothing declared: on the MAIN pipeline this runs as the
+        # FULL deploy role, with no session policy. Nothing here checks who published the bundle,
+        # so this is the operator's trust in the bundle, not a "first-party" guarantee: install
+        # such bundles only from publishers you trust with the deploy role (TRUST-MODEL.md), and
+        # prefer the structured form. The sandbox pipeline never does this.
+        note = "full deploy role (simple or empty required_permissions — no session-policy narrowing)"
 
     creds = session.client("sts").assume_role(**assume_kwargs)["Credentials"]
 
@@ -203,15 +207,18 @@ def _precheck_blocks(tofu_dir: Path, env: dict | None, session, packages: list, 
           f"{blocks_.PREFIX}/{owner}/ (registry {table_name})", flush=True)
 
 
-def _retire_blocks(tofu_dir: Path, env: dict | None, session, owner: str):
+def _retire_blocks(tofu_dir: Path, env: dict | None, session, owner: str, recorded: dict | None = None):
     """Uninstall, step 1: stop the module's external blocks resolving before anything is
     destroyed. Returns what `_remove_blocks` needs afterwards, or None when the module has no
-    blocks. Never fails the uninstall — destroy must always be possible."""
+    blocks. Never fails the uninstall — destroy must always be possible. An uninstall that stopped
+    part way has lost its outputs: `recorded` are those of the install."""
     from strata import blocks as blocks_
 
     try:
         raw = subprocess.check_output(["tofu", "output", "-json"], cwd=str(tofu_dir), env=env)
         bucket, table_name = blocks_.target_from_outputs(json.loads(raw or b"{}"))
+        if not (bucket and table_name):
+            bucket, table_name = blocks_.target_from_outputs(recorded)
         if not (bucket and table_name):
             return None
         table = session.resource("dynamodb").Table(table_name)
@@ -225,15 +232,123 @@ def _retire_blocks(tofu_dir: Path, env: dict | None, session, owner: str):
         return None
 
 
-def _remove_blocks(session, owner: str, target) -> None:
+def _narrow_session(session, region: str, statements: list[dict]):
+    """The deploy role, narrowed to exactly `statements`: for what an uninstall does besides OpenTofu, which a
+    module's own permissions rarely cover (listing a bucket's versions, deleting its block files)."""
+    role_arn = os.environ.get("STRATA_DEPLOY_ROLE_ARN")
+    if not role_arn:
+        return session
+    creds = session.client("sts").assume_role(
+        RoleArn=role_arn, RoleSessionName="strataci-uninstall", DurationSeconds=3600,
+        Policy=json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":")))["Credentials"]
+    return boto3.Session(aws_access_key_id=creds["AccessKeyId"], aws_secret_access_key=creds["SecretAccessKey"],
+                         aws_session_token=creds["SessionToken"], region_name=region)
+
+
+def _plan_removal(tofu_dir: Path, env: dict | None) -> dict:
+    """Plan the whole removal and return it. Nothing is changed. The plan's own listing is printed only when
+    planning fails: the operator gets the short list of what matters instead."""
+    print("+ tofu plan -destroy", flush=True)
+    out = subprocess.run(["tofu", "plan", "-destroy", "-input=false", "-no-color", "-out=destroy.bin"],
+                         cwd=str(tofu_dir), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         encoding="utf-8", errors="replace")
+    if out.returncode != 0:
+        print(out.stdout, flush=True)
+        raise RuntimeError(f"the removal could not be planned (exit {out.returncode})")
+    print(next((ln for ln in out.stdout.splitlines() if ln.startswith("Plan:")), "Nothing left to destroy."), flush=True)
+    shown = subprocess.run(["tofu", "show", "-json", "destroy.bin"], cwd=str(tofu_dir), env=env,
+                           capture_output=True, text=True)
+    if shown.returncode != 0:
+        raise RuntimeError(f"the removal plan could not be read (exit {shown.returncode})")
+    return json.loads(shown.stdout)
+
+
+def _uninstall(session, m, *, tofu_dir: Path, deploy_env, region: str, delete_data: bool,
+               install_table: str, module_id: str, job_id: str) -> None:
+    """Remove a module. First a plan and a look at the data in it (strata.runner.teardown): without
+    `delete_data` an uninstall that would delete data stops there, with nothing changed.
+
+    `deploy_env` makes OpenTofu's environment anew: its credentials last an hour, and emptying a large bucket
+    can use that up before OpenTofu starts."""
+    from strata import blocks as blocks_
+    from strata.runner import permissions, teardown
+
+    protected, sure = teardown.lift_prevent_destroy(tofu_dir)
+
+    def session_for(store):
+        return _narrow_session(session, region, teardown.statements(store))
+
+    def has_content(store):
+        try:
+            return teardown.holds_anything(session_for(store), store)
+        except Exception as exc:  # noqa: BLE001 - unknown counts as holding data
+            print(f"runner: could not look into {store.name}: {exc}", flush=True)
+            return None
+
+    def look() -> list:
+        stores = teardown.survey(_plan_removal(tofu_dir, deploy_env()), protected, sure, has_content)
+        for s in stores:
+            delete = teardown.DELETE_ACTION.get(s.type)
+            if (s.lift or s.empty) and not s.blocked and delete and not permissions.allows(m, delete, s.arn):
+                s.blocked = f"the module's own permissions do not include {delete} on it"
+        if any(s.blocked for s in stores) or (not delete_data and any(s.needs_flag for s in stores)):
+            command = ("stratactl dev uninstall" if module_id == "stratabi_dev" else f"stratactl uninstall {module_id}")
+            raise teardown.Stopped(teardown.report(stores, module_id=module_id, command=f"{command} --delete-data"))
+        return stores
+
+    stores = look()
+    for s in stores:
+        print(f"runner: deleting {s.kind} {s.name}" + (f" ({s.note})" if s.note else ""), flush=True)
+
+    installs.set_status(session, install_table, module_id, installs.REMOVING, job_id=job_id)
+    try:
+        owner = blocks_.owner_id(m.module_id, m.facies)
+        env = deploy_env()
+        retired = _retire_blocks(tofu_dir, env, _deploy_session(session, env, region), owner,
+                                 (installs.get(session, install_table, module_id) or {}).get("outputs"))
+        for attempt in range(3):
+            if teardown.clear(stores, session_for, lambda line: print(f"runner: {line}", flush=True)):
+                _plan_removal(tofu_dir, deploy_env())
+            try:
+                _tofu(["apply", "-input=false", "destroy.bin"], tofu_dir, env=deploy_env())
+                break
+            except RuntimeError:
+                # Something still running can write to a bucket, or run a query, between emptying and deleting.
+                # It is gone after the first round, so look again and finish; any other failure stands.
+                if attempt == 2:
+                    raise
+                try:
+                    stores = look()
+                except RuntimeError:
+                    stores = []
+                if not any(s.empty or s.lift for s in stores):
+                    raise
+                print("runner: something was written while this ran; emptying again", flush=True)
+        _remove_blocks(session, region, owner, retired)
+    except Exception:
+        installs.set_status(session, install_table, module_id, installs.REMOVE_FAILED, job_id=job_id)
+        raise
+    installs.mark_removed(session, install_table, module_id, job_id=job_id)
+
+
+def _remove_blocks(session, region: str, owner: str, target) -> None:
     """Uninstall, step 2 (after destroy): delete the disabled versions' files and rows."""
     from strata import blocks as blocks_
 
     if not target:
         return
     bucket, table = target
+    prefix = f"{blocks_.PREFIX}/{owner}/"
     try:
-        rows = blocks_.remove(session.client("s3"), table, bucket, owner)
+        account = session.client("sts").get_caller_identity()["Account"]
+        own = _narrow_session(session, region, [
+            {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": f"arn:aws:s3:::{bucket}",
+             "Condition": {"StringLike": {"s3:prefix": f"{prefix}*"}}},
+            {"Effect": "Allow", "Action": "s3:DeleteObject", "Resource": f"arn:aws:s3:::{bucket}/{prefix}*"},
+            {"Effect": "Allow", "Action": ["dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:DeleteItem"],
+             "Resource": f"arn:aws:dynamodb:{region}:{account}:table/{table.name}",
+             "Condition": {"ForAllValues:StringEquals": {"dynamodb:LeadingKeys": [owner]}}}])
+        rows = blocks_.remove(own.client("s3"), own.resource("dynamodb").Table(table.name), bucket, owner)
         print(f"runner: blocks: removed {len(rows)} block version(s) and their files from "
               f"s3://{bucket}/{blocks_.PREFIX}/{owner}/", flush=True)
     except Exception as exc:  # noqa: BLE001
@@ -299,7 +414,7 @@ def _wait_for_service(session, outputs: dict) -> None:
 def check_expected_module(manifest_module_id: str, expected: str | None) -> None:
     """A job that names the one module it may deploy (STRATA_EXPECT_MODULE, set by `stratactl dev
     install`) refuses a bundle that is anything else - so a --source pointing at another module's
-    bundle is not deployed and recorded as the Developer Edition data plane."""
+    bundle is not deployed and recorded as the StrataBI SDK data plane."""
     if expected and manifest_module_id != expected:
         raise RuntimeError(f"this job installs '{expected}', but the bundle is '{manifest_module_id}'. "
                            "Nothing was deployed. Point --source at a bundle of that module.")
@@ -333,6 +448,8 @@ def main() -> int:
     if action.startswith("sandbox_") or os.environ.get("STRATA_SANDBOX_PIPELINE") == "1":
         from strata.runner import sandbox_runner
         return sandbox_runner.run(action)
+    if action == jobs.CHECKED_UNINSTALL:
+        action = "uninstall"
     module_id = _env("STRATA_MODULE", required=True)
     version = _env("STRATA_VERSION", "latest")
     region = _env("STRATA_REGION", "us-east-1")
@@ -389,13 +506,12 @@ def main() -> int:
             print("runner: bundle signature verified (Decision C)", flush=True)
         elif require_sig:
             raise RuntimeError("signature required but missing signature/public key "
-                               "(STRATA_ARTIFACT_SIGNATURE / STRATA_HQ_PUBKEY)")
+                               "(STRATA_ARTIFACT_SIGNATURE / STRATA_HQ_PUBKEY). Nothing was deployed.")
         else:
-            print("runner: WARNING - bundle signature NOT verified (no signature/public "
-                  "key configured). The SHA-256 is checked, but integrity is not "
-                  "cryptographically guaranteed. Set STRATA_REQUIRE_SIGNATURE=1 and "
-                  "configure STRATA_HQ_PUBKEY + signed bundles to enforce signing.",
-                  flush=True)
+            print("runner: WARNING - bundle signature NOT verified: this bundle did not come from StrataHQ, "
+                  "or STRATA_ALLOW_UNSIGNED=1 was set. "
+                  + ("Its SHA-256 matches the one given. " if sha256 else "No SHA-256 was given to compare. ")
+                  + "Set STRATA_REQUIRE_SIGNATURE=1 to refuse unsigned bundles.", flush=True)
 
         workdir = bundle.safe_extract(zip_path, workroot / "bundle")
 
@@ -460,7 +576,7 @@ def main() -> int:
             obj = s3.get_object(Bucket=state_bucket, Key=cust_key)
             raw = obj["Body"].read()
             # Filter to variables this module actually declares. The install schema is
-            # shared across editions, so a developer module receives enterprise-only keys
+            # shared by both products, so the SDK's module receives Platform-only keys
             # (enable_rbac, enable_ai, vpc_id, …) it never declares, which tofu emits as
             # "undeclared variable" warnings. Drop those here. Safety: if we can't find
             # any `variable` declarations (unexpected), write the file unfiltered rather
@@ -502,7 +618,7 @@ def main() -> int:
         # S3 backend solves this natively: it pulls remote state from S3 on `init` and
         # pushes on `apply`, with the DynamoDB table as a lock. But the -backend-config
         # flags below are inert unless the config DECLARES a backend. Infra authored for
-        # local use (e.g. the dev edition) doesn't, so inject one — but only when the
+        # local use (e.g. the StrataBI SDK) doesn't, so inject one — but only when the
         # bundle declares none, since two backend blocks is a hard error.
         _tf_src = "".join(p.read_text(encoding="utf-8", errors="ignore")
                           for p in sorted(tofu_dir.glob("*.tf")))
@@ -512,7 +628,7 @@ def main() -> int:
             print("runner: injected S3 backend (module declared none) — state will "
                   "persist in the customer bucket", flush=True)
 
-        deploy_env = _scoped_deploy_env(session, m, region, state_bucket, lock_table)
+        deploy_env = _scoped_deploy_env(session, m, region, state_bucket, lock_table, state_key)
 
         backend = [
             f"-backend-config=bucket={state_bucket}",
@@ -586,12 +702,15 @@ def main() -> int:
         elif action in ("uninstall", "destroy"):
             if not m.supports_destroy:
                 raise RuntimeError(f"module {module_id} does not support destroy")
-            blocks_session = _deploy_session(session, deploy_env, region)
-            retired = _retire_blocks(tofu_dir, deploy_env, blocks_session,
-                                     blocks_.owner_id(m.module_id, m.facies))
-            _tofu(["destroy", "-input=false", "-auto-approve"], tofu_dir, env=deploy_env)
-            _remove_blocks(blocks_session, blocks_.owner_id(m.module_id, m.facies), retired)
-            installs.mark_removed(session, install_table, module_id, job_id=job_id)
+            def fresh_env():
+                env = _scoped_deploy_env(session, m, region, state_bucket, lock_table, state_key)
+                if env is not None and version and version != "latest":
+                    env["TF_VAR_runtime_version"] = version
+                return env
+
+            _uninstall(session, m, tofu_dir=tofu_dir, deploy_env=fresh_env, region=region,
+                       delete_data=os.environ.get("STRATA_DELETE_DATA") == "1",
+                       install_table=install_table, module_id=module_id, job_id=job_id)
         else:
             raise RuntimeError(f"unknown action '{action}'")
 
@@ -599,6 +718,10 @@ def main() -> int:
         print(f"runner: {action} {module_id}@{version} SUCCEEDED", flush=True)
         return 0
 
+    except Stopped as exc:   # an uninstall that would delete data, and was not told to
+        print(f"\n{exc}\n", flush=True)
+        jobs.set_status(session, jobs_table, job_id, jobs.FAILED, exit_code=1, error=str(exc))
+        return 1
     except Exception as exc:  # noqa: BLE001 — top-level runner boundary
         # Scrub any sensitive value (e.g. the presigned artifact URL) from the error
         # before it reaches the runner log or the jobs table.

@@ -19,8 +19,12 @@ What the sandbox pipeline enforces, on top of the Facies rules:
   lifetime    the expiry is set here, from the job's TTL capped by the administrator's maximum —
               never taken from the bundle; the hourly `sandbox_reap` job destroys expired sandboxes
               through the same pipeline;
-  blast       roles the sandbox creates must carry the sandbox permissions boundary (enforced by
-              IAM on the sandbox deploy role, passed to the module as `permissions_boundary`).
+  blast       the sandbox guard rails (TRUST-MODEL.md): every resource is named in the sandbox's
+              namespace (<name_prefix>-sbx_<id form>…), roles and policies live under the IAM path
+              /strataci-sandbox/ with the sandbox permissions boundary, and everything carries the
+              tag strata:sandbox = <id>. The runner injects these (runner/sandbox_guard.py), refuses a
+              plan that reaches outside, and deploys with a session tagged for this one sandbox and a
+              session policy built from the manifest; IAM refuses the rest.
 
 The registry (`<prefix>_sandbox_modules`, PK sandbox_id) records every sandbox: owner, origin,
 status, state key, bundle location, job ids, created / expires, and its outputs (sensitive values
@@ -39,12 +43,26 @@ DEFAULT_TTL_HOURS = 8
 DEFAULT_MAX_TTL_HOURS = 24
 ACTIONS = ("sandbox_install", "sandbox_destroy", "sandbox_reap")
 
+# The guard-rails version of sandbox/config.json this runner needs (the bootstrap's
+# local.sandbox_guardrails). An older pipeline is refused with the way to update it.
+GUARDRAILS = 1
+IAM_PATH = "/strataci-sandbox/"
+TAG_ID, TAG_NS, TAG_NSH = "strata:sandbox", "strata:sandbox-ns", "strata:sandbox-nsh"
+# The only environment overrides a sandbox build may be started with (the bootstrap's launcher and
+# schedule policies enforce the same lists in IAM; the runner checks its own build as well).
+LAUNCHER_OVERRIDES = ("STRATA_ACTION", "STRATA_MODULE", "STRATA_JOB_ID", "STRATA_SANDBOX_OWNER",
+                      "STRATA_ARTIFACT_S3", "STRATA_ARTIFACT_SHA256", "STRATA_SANDBOX_TTL_HOURS")
+SCHEDULE_OVERRIDES = ("STRATA_ACTION",)
+
 # statuses
 DEPLOYING = "deploying"
 READY = "ready"
 FAILED = "failed"
 DESTROYING = "destroying"
 DESTROYED = "destroyed"
+# Deployed before the guard rails, outside the sandbox namespace: the sandbox pipeline can no longer
+# change it, so the reaper leaves it to an administrator (TRUST-MODEL.md, "Upgrading").
+LEGACY = "legacy"
 LIVE = {DEPLOYING, READY, FAILED, DESTROYING}   # may still own resources: the reaper looks at these
 
 _OWNER = re.compile(r"^[A-Za-z0-9@._+\-:|]{1,128}$")
@@ -61,6 +79,38 @@ def state_key(deployment: str, facies_id: str) -> str:
 
 def bundle_key(facies_id: str) -> str:
     return f"sandbox/bundles/{facies_id}/module.zip"
+
+
+def is_guarded_namespace(namespace: str) -> bool:
+    """True for a namespace the sandbox guard rails accept (sbx_…); False for one from before them."""
+    from strata import facies as facies_
+
+    return str(namespace or "").startswith(facies_.SANDBOX_NS)
+
+
+def hyphen_namespace(namespace: str) -> str:
+    """The namespace where only hyphens are allowed (S3 bucket names): sbx_a_b -> sbx-a-b."""
+    return namespace.replace("_", "-")
+
+
+def session_tags(sandbox_id: str, namespace: str) -> list[dict[str, str]]:
+    """What the runner tags a deploy session with; the deploy role's trust policy requires all three,
+    and its permissions name resources through them."""
+    return [{"Key": TAG_ID, "Value": sandbox_id}, {"Key": TAG_NS, "Value": namespace},
+            {"Key": TAG_NSH, "Value": hyphen_namespace(namespace)}]
+
+
+def legacy_message(sandbox_id: str, namespace: str, platform_prefix: str, *, destroying: bool) -> str:
+    """What a developer (and the registry) is told about a sandbox from before the guard rails."""
+    head = (f"Sandbox {sandbox_id} was built for the old sandbox namespace ('{namespace}'). Since StrataCI's sandbox "
+            f"guard rails, every sandbox resource is named {platform_prefix}-sbx_…, its IAM roles and policies live "
+            f"under {IAM_PATH} with the sandbox boundary, and everything carries the tag {TAG_ID}. ")
+    if destroying:
+        return head + ("The sandbox pipeline can no longer change resources outside that namespace, so it did not "
+                       "destroy this one: an administrator removes it by hand (TRUST-MODEL.md, \"Upgrading\"). "
+                       "Nothing was changed.")
+    return head + ("Rebuild it as a NEW sandbox with a current StrataForge (strataforge sandbox deploy <project>, "
+                   "without --into); destroy the old one first. Nothing was deployed.")
 
 
 def is_sandbox_state_key(key: str, facies_id: str) -> bool:

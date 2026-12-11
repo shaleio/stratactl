@@ -18,13 +18,18 @@ from strata.runner import sandbox_runner
 
 FID = "sales_demo_facies_1794859200_a1b2"
 KEY = f"sandbox/stratabi/{FID}/terraform.tfstate"
+NS = f"sbx_{FID}"   # the sandbox namespace (guard rails); a bare FID is a pre-guard-rails bundle
+CONFIG = (b'{"project": "strataci-sandbox", "table": "strataci_sandbox_modules", "max_ttl_hours": 24, '
+          b'"boundary_arn": "arn:aws:iam::1:policy/strataci-sandbox-boundary", "guardrails": 1, '
+          b'"deploy_role_arn": "arn:aws:iam::1:role/strataci-sandbox-deploy-role", "platform_prefix": "stratabi", '
+          b'"iam_path": "/strataci-sandbox/", "account_id": "111122223333", "region": "us-east-1"}')
 
 
 def sandbox_manifest(**over) -> dict:
     data = {
         "module_id": FID, "version": "0.1.0", "entrypoint": "tofu", "state_key": KEY, "supports_destroy": True,
         "facies": {"facies_id": FID, "origin_module_id": "sales_demo", "origin_version": "0.1.0"},
-        "sandbox": {"owner": "alex", "ttl_hours": 8},
+        "sandbox": {"owner": "dana", "ttl_hours": 8},
     }
     data.update(over)
     return data
@@ -33,7 +38,7 @@ def sandbox_manifest(**over) -> dict:
 class TestManifest(unittest.TestCase):
     def test_a_sandbox_is_a_facies_with_an_owner_and_its_own_state_prefix(self):
         m = manifest.validate(sandbox_manifest())
-        self.assertEqual(m.sandbox, {"owner": "alex", "ttl_hours": 8.0})
+        self.assertEqual(m.sandbox, {"owner": "dana", "ttl_hours": 8.0})
         self.assertEqual(m.facies["facies_id"], FID)
         self.assertEqual(sandbox.state_key("StrataBI", FID), KEY)
 
@@ -53,16 +58,16 @@ class TestManifest(unittest.TestCase):
         with self.assertRaises(ManifestError):
             manifest.validate(sandbox_manifest(sandbox={"owner": "", "ttl_hours": 8}))
         with self.assertRaises(ManifestError):
-            manifest.validate(sandbox_manifest(sandbox={"owner": "alex", "ttl_hours": -1}))
+            manifest.validate(sandbox_manifest(sandbox={"owner": "dana", "ttl_hours": -1}))
         self.assertIsNone(sandbox.validate_manifest({"module_id": "x"}))
 
 
 class TestJob(unittest.TestCase):
-    block = {"owner": "alex", "ttl_hours": 8.0}
+    block = {"owner": "dana", "ttl_hours": 8.0}
 
     def test_the_owner_must_match_and_the_ttl_is_capped(self):
-        self.assertEqual(sandbox.check_job(self.block, owner="alex", ttl_hours=None, max_ttl_hours=None), 8.0)
-        self.assertEqual(sandbox.check_job(self.block, owner="alex", ttl_hours="72", max_ttl_hours="24"), 24.0)
+        self.assertEqual(sandbox.check_job(self.block, owner="dana", ttl_hours=None, max_ttl_hours=None), 8.0)
+        self.assertEqual(sandbox.check_job(self.block, owner="dana", ttl_hours="72", max_ttl_hours="24"), 24.0)
         with self.assertRaises(RuntimeError):
             sandbox.check_job(self.block, owner="dave", ttl_hours=None, max_ttl_hours=None)
         with self.assertRaises(RuntimeError):
@@ -122,12 +127,19 @@ class TestRegistryAndReaper(unittest.TestCase):
         cfg = {"table": "t", "region": "us-east-1", "bucket": "strataci-test-bucket", "locks": "l", "jobs": "j", "boundary": "", "max_ttl": "9999"}
         with self.assertRaises(RuntimeError):            # no config: refuse
             sandbox_runner._authoritative(self.session, cfg)
+        # A pipeline from before the guard rails: refused, with the way to update it.
         s3.put_object(Bucket="strataci-test-bucket", Key="sandbox/config.json", Body=b'{"project": "strataci-sandbox", "table": "strataci_sandbox_modules", '
                       b'"max_ttl_hours": 24, "boundary_arn": "arn:aws:iam::1:policy/strataci-sandbox-boundary"}')
         with mock.patch.dict(os.environ, {"CODEBUILD_BUILD_ID": "strataci-sandbox:abc"}):
+            with self.assertRaisesRegex(RuntimeError, "predates the sandbox guard rails.*stratactl bootstrap --run"):
+                sandbox_runner._authoritative(self.session, cfg)
+        s3.put_object(Bucket="strataci-test-bucket", Key="sandbox/config.json", Body=CONFIG)
+        with mock.patch.dict(os.environ, {"CODEBUILD_BUILD_ID": "strataci-sandbox:abc", "STRATA_DEPLOY_ROLE_ARN": "arn:aws:iam::1:role/evil"}):
             out = sandbox_runner._authoritative(self.session, cfg)
         self.assertEqual((out["max_ttl"], out["table"]), ("24", "strataci_sandbox_modules"))
         self.assertTrue(out["boundary"].endswith("sandbox-boundary"))
+        self.assertEqual(out["deploy_role_arn"], "arn:aws:iam::1:role/strataci-sandbox-deploy-role")   # never the build env's
+        self.assertEqual(out["platform_prefix"], "stratabi")
         with mock.patch.dict(os.environ, {"CODEBUILD_BUILD_ID": "strataci-runner:abc"}):
             with self.assertRaises(RuntimeError):        # the main runner project may not run sandbox actions
                 sandbox_runner._authoritative(self.session, cfg)
@@ -135,10 +147,10 @@ class TestRegistryAndReaper(unittest.TestCase):
     def test_record_merges_fields_and_the_reaper_destroys_only_expired_ones(self):
         t = "strataci_sandbox_modules"
         now = int(time.time())
-        sandbox.record(self.session, t, "old", status="ready", owner="alex", expires_at=now - 60, bundle_s3="s3://b/sandbox/x")
-        sandbox.record(self.session, t, "new", status="ready", owner="alex", expires_at=now + 3600)
+        sandbox.record(self.session, t, "old", status="ready", owner="dana", expires_at=now - 60, bundle_s3="s3://b/sandbox/x")
+        sandbox.record(self.session, t, "new", status="ready", owner="dana", expires_at=now + 3600)
         sandbox.record(self.session, t, "old", error="")
-        self.assertEqual(sandbox.get(self.session, t, "old")["owner"], "alex")   # an update keeps what it did not name
+        self.assertEqual(sandbox.get(self.session, t, "old")["owner"], "dana")   # an update keeps what it did not name
 
         destroyed = []
         cfg = {"table": t, "region": "us-east-1", "bucket": "b", "locks": "l", "jobs": "j", "boundary": "", "max_ttl": "24"}
@@ -158,14 +170,15 @@ class TestRegistryAndReaper(unittest.TestCase):
         t = "strataci_sandbox_modules"
         s3 = self.session.client("s3")
         s3.create_bucket(Bucket="strataci-test-state")
-        sandbox.record(self.session, t, FID, status="failed", owner="alex", state_key=KEY, bundle_s3="s3://b/sandbox/x.zip")
-        cfg = {"table": t, "region": "us-east-1", "bucket": "strataci-test-state", "locks": "l", "jobs": "j", "boundary": "", "max_ttl": "24"}
-        m = manifest.validate(sandbox_manifest())
+        sandbox.record(self.session, t, FID, status="failed", owner="dana", state_key=KEY, bundle_s3="s3://b/sandbox/x.zip")
+        cfg = {"table": t, "region": "us-east-1", "bucket": "strataci-test-state", "locks": "l", "jobs": "j", "boundary": "b",
+               "max_ttl": "24", "platform_prefix": "stratabi", "iam_path": "/strataci-sandbox/", "deploy_role_arn": "r"}
+        m = manifest.validate(sandbox_manifest(facies={"facies_id": FID, "origin_module_id": "sales_demo", "registry_module_id": NS}))
         ran = []
         with mock.patch.object(sandbox_runner, "_prepare", lambda *a, **k: (m, a[4], "sha")), \
                 mock.patch.object(sandbox_runner, "_sandbox_vars", lambda *a, **k: None), \
                 mock.patch("strata.runner.main._tofu", lambda args, *a, **k: ran.append(args)), \
-                mock.patch("strata.runner.main._scoped_deploy_env", lambda *a, **k: ran.append("scoped")):
+                mock.patch.object(sandbox_runner, "_deploy_env", lambda *a, **k: (ran.append("scoped"), {})[1]):
             sandbox_runner.destroy(self.session, cfg, sandbox.get(self.session, t, FID))
             self.assertEqual(ran, [])                                            # no state: tofu never ran
             self.assertEqual(sandbox.get(self.session, t, FID)["status"], "destroyed")

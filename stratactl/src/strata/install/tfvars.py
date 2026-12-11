@@ -9,9 +9,11 @@ output clean, while required fields and lists/bools are always emitted.
 
 from __future__ import annotations
 
+import datetime
 from pathlib import Path
 from typing import Any
 
+from strata.errors import ConfigError
 from strata.install.schema import Field, InstallSchema
 from strata.install import store
 
@@ -30,6 +32,7 @@ def _hcl_scalar(value: Any) -> str:
 
 
 def hcl_value(field: Field, value: Any) -> str:
+    value = _native_value(field, value)
     if field.type == "list":
         items = value if isinstance(value, list) else ([] if value in (None, "") else [value])
         return "[" + ", ".join(_hcl_scalar(v) for v in items) + "]"
@@ -105,15 +108,45 @@ def render_module(schema: InstallSchema, config: dict[str, Any], module_id: str)
 # *.auto.tfvars.json file the runner drops next to the module's tofu, so a customer's
 # `strata init` values reach the ephemeral build (which never sees strata.yaml).
 # --------------------------------------------------------------------------- #
+_YES, _NO = {"true", "yes", "y", "on", "1"}, {"false", "no", "n", "off", "0", ""}
+
+
 def _native_value(field: Field, value: Any) -> Any:
-    """Coerce to a native JSON type (bool/int/list/str) rather than an HCL string."""
+    """The answer as the setting's own type, for JSON. One of another kind is refused, by the setting's name only:
+    an answer can be sensitive. YAML reads a bare on, off, yes or no as true or false, so for a setting whose
+    choices are such words they are put back."""
+    def refuse(what: str) -> ConfigError:
+        return ConfigError(f"{field.key} in strata.yaml must be {what}.")
+
     if field.type == "list":
+        if isinstance(value, dict):
+            raise refuse("a list")
         return value if isinstance(value, list) else ([] if value in (None, "") else [value])
+    if isinstance(value, (list, dict)):
+        raise refuse("one value")
+    word = str(value).strip().lower()
     if field.type == "bool":
-        return bool(value)
+        if word in _YES:
+            return True
+        if word in _NO or value is None:
+            return False
+        raise refuse("true or false")
     if field.type == "int":
-        return int(value)
-    return value
+        try:
+            number = int(word) if not isinstance(value, bool) else None
+        except ValueError:
+            number = None
+        if number is None:
+            raise refuse("a whole number")
+        return number
+    if field.choices and value not in (None, ""):
+        choices = {str(c).lower(): c for c in field.choices}
+        if isinstance(value, bool):
+            word = next((c for c in choices if c in (_YES if value else _NO)), word)
+        if word not in choices:
+            raise refuse("one of " + ", ".join(str(c) for c in field.choices))
+        return choices[word]
+    return str(value) if isinstance(value, datetime.date) else value    # YAML turns 2026-12-11 into a date
 
 
 def render_json(schema: InstallSchema, config: dict[str, Any]) -> dict[str, Any]:
@@ -126,6 +159,18 @@ def render_json(schema: InstallSchema, config: dict[str, Any]) -> dict[str, Any]
             value = _resolve(f, config)
             if not _emit(f, value):
                 continue
+            out[f.tfvar] = _native_value(f, value)
+    return out
+
+
+def explicit_json(schema: InstallSchema, config: dict[str, Any]) -> dict[str, Any]:
+    """{tfvar: native_value} for the fields the config itself sets: no schema defaults, so a caller
+    can tell an answer from a fallback. A blank answer is included (the renderers skip it); a null
+    counts as not set."""
+    out: dict[str, Any] = {}
+    for f in schema.tfvar_fields():
+        value = store.get(config, f.section, f.key)
+        if value is not None:
             out[f.tfvar] = _native_value(f, value)
     return out
 

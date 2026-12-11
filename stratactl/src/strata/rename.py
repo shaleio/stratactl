@@ -59,7 +59,7 @@ def check_shared_state(records: list[dict[str, Any]], module_id: str, state_key:
     """Refuse a deploy whose state object belongs to another live install (one owner per state)."""
     for rec in records:
         other = rec.get("module_id")
-        if other and other != module_id and rec.get("state_key") == state_key and rec.get("status") == installs.INSTALLED:
+        if other and other != module_id and rec.get("state_key") == state_key and rec.get("status") in installs.LIVE:
             hint = (f" This module replaces '{other}': run `stratactl rename {other} {module_id}` once, then this again."
                     if other in (replaces or []) else "")
             raise RuntimeError(f"'{state_key}' is the state of the installed module '{other}'.{hint} Nothing was changed.")

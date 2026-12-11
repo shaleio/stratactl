@@ -1,7 +1,7 @@
-"""Developer Edition source resolution must be HQ-free and always resolve stratabi_dev.
+"""StrataBI SDK source resolution must be HQ-free and always resolve stratabi_dev.
 
 These tests pin the behavior that `install-stratabi-dev` / `stratactl dev install`
-never require StrataHQ: a public URL, an s3:// bundle, and the default customer_s3
+never require StrataHQ: a public URL, an s3:// bundle, and the customer_s3
 path all avoid the entitlement call, and the module id is always stratabi_dev.
 """
 
@@ -35,7 +35,7 @@ def test_s3_uri_is_customer_kind():
     assert r.customer_s3_uri.startswith("s3://")
 
 
-def test_default_dev_is_customer_s3_not_hq():
+def test_customer_s3_is_not_hq():
     r = resolve_source("stratabi_dev", _S(), "customer_s3")
     assert r.kind == KIND_CUSTOMER
     assert r.kind != KIND_STRATAHQ

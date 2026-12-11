@@ -154,6 +154,21 @@ def valid_namespace(facies_id: str, candidate: str) -> bool:
         return False
 
 
+# A sandbox (strata.sandbox) is namespaced `sbx_<physical form of its id>`: every name it derives
+# from its namespace then starts <name_prefix>-sbx_ (or <name_prefix>-sbx- where only hyphens are
+# allowed), which StrataCI's sandbox deploy role and boundary can tell apart from the platform's.
+SANDBOX_NS = "sbx_"
+
+
+def sandbox_namespace(facies_id: str, *, max_len: int = 64) -> str:
+    """The sandbox namespace of `facies_id` that fits `max_len` (marker included)."""
+    return SANDBOX_NS + physical(facies_id, max_len=max_len - len(SANDBOX_NS))
+
+
+def valid_sandbox_namespace(facies_id: str, candidate: str) -> bool:
+    return bool(candidate) and candidate.startswith(SANDBOX_NS) and valid_namespace(facies_id, candidate[len(SANDBOX_NS):])
+
+
 # --------------------------------------------------------------------------- #
 # Manifest + install-time checks
 # --------------------------------------------------------------------------- #
@@ -185,7 +200,10 @@ def validate_manifest(data: dict[str, Any]) -> Optional[dict[str, Any]]:
             f"a Facies must use its own state key ({prefix}<deployment>/<facies_id>/terraform.tfstate); "
             f"got '{key}'")
     namespace = str(block.get("registry_module_id") or module_id)
-    if not valid_namespace(module_id, namespace):
+    # A sandbox bundle names its namespace sbx_<form of its id>. One built before the sandbox guard
+    # rails (a bare form) still parses, so the sandbox runner can say what to do with it.
+    ok = valid_namespace(module_id, namespace) or (prefix == "sandbox/" and valid_sandbox_namespace(module_id, namespace))
+    if not ok:
         raise ManifestError("facies.registry_module_id is not a form derived from this Facies id")
     shared = block.get("shared_resources") or []
     if not isinstance(shared, list) or not all(isinstance(s, str) and s for s in shared):
@@ -259,6 +277,7 @@ _IDENTITY_KEYS = (
     "queue_name", "topic", "path", "log_group_name", "creation_token", "repository", "rule",
     "cluster", "service_name", "group_name", "schedule_group", "domain", "identifier", "alias",
     "policy_name", "user_pool_id", "secret_id", "parameter", "name_prefix", "bucket_prefix",
+    "layer_name",   # a Lambda layer version: replaced whenever its zip changes, so it must be attributable
 )
 
 

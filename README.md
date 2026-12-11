@@ -20,7 +20,7 @@ stratactl install iceberg-explorer --source stratahq --env dev
 > **StrataHQ** — Shaleio's control plane (artifacts bucket + the DynamoDB entitlement
 > gate + entitlement Lambda/API + SSM discovery) — lives in its own internal repo.
 
-### End-to-end standup (Enterprise)
+### End-to-end standup (StrataBI Platform)
 
 1. **Scaffold the runner** once per account — [`strataci-runner`](strataci-runner/README.md).
 2. **Build the runtime image** → ECR — [`build_template`](build_template/README.md).
@@ -41,8 +41,9 @@ stratactl install iceberg-explorer --source stratahq --env dev
 2. `source=customer_s3` → no HQ call. `source=stratahq` → POST `/v1/entitlement`
    (token-gated) → the DynamoDB gate returns allow + presigned URL + sha256.
 3. CLI creates a job record and launches the CodeBuild runner with the job spec.
-4. Runner: download → **verify sha256** → safe-extract → validate manifest →
-   `tofu init/plan/apply` against the customer's S3 backend + Dynamo lock.
+4. Runner: download → **verify sha256 and StrataHQ's signature** → safe-extract → validate manifest →
+   `tofu init/plan/apply` against the customer's S3 backend + Dynamo lock. A bundle from StrataHQ without a
+   valid signature is refused.
 5. Runner caches the verified bundle to customer S3 (so uninstall/update work
    even if HQ is unreachable or the entitlement later lapses), writes outputs +
    updates the registry.
@@ -53,7 +54,10 @@ the runner validates them before planning and, after a successful apply, publish
 version to the customer's own bucket and block registry — files first, then the registry row.
 `stratactl blocks validate <dir>` runs the same checks offline; see `strata/blocks.py`.
 
-`uninstall` runs `tofu destroy` from the cached bundle for the installed version;
+`uninstall` plans the whole removal from the cached bundle for the installed version and looks for data in it
+(tables, files, images, sign-in users, keys). If there is any, it lists it and stops with nothing changed; `--delete-data`
+deletes that data for good, after you type the module's name. StrataBI goes last: it is refused while modules that run
+on it are installed, and `bootstrap --destroy` is refused while StrataCI still manages anything.
 `update` applies a new version against the same state; `list`/`logs` read the
 registries.
 
@@ -61,12 +65,12 @@ registries.
 
 ```bash
 # 1. StrataCI execution plane (your AWS account) — once per account
-stratactl bootstrap --profile <aws-profile> --region <aws-region>
+stratactl bootstrap --profile <aws-profile> --region <aws-region> --run
 
 # 2. Install
 stratactl init                                            # show resolved config + expected resources
-stratactl install <module> --source stratahq --env dev    # a licensed module (STRATA_HQ_TOKEN set)
-stratactl dev install                                     # StrataBI Developer Edition (no StrataHQ)
+stratactl install <module> --source stratahq --env dev    # a licensed module (STRATA_HQ_ENDPOINT and STRATA_HQ_TOKEN set)
+stratactl dev install                                     # StrataBI SDK, from its GitHub release (no StrataHQ)
 stratactl list
 ```
 
@@ -75,10 +79,10 @@ need no AWS account and no StrataHQ.
 
 ## ForgeWorks AWS demo
 
-Once a StrataBI Dev data plane is installed (`stratactl dev install`), you can stand
+Once a StrataBI SDK data plane is installed (`stratactl dev install`), you can stand
 up the **ForgeWorks AWS Demo** — synthetic data uploaded to your account and queried
 through Athena. StrataCTL delegates to the `stratabi` CLI (which owns the demo),
-so the Apache-licensed CLI never imports the SGCL-licensed Dev Edition.
+so the Apache-licensed CLI never imports the SGCL-licensed StrataBI SDK.
 
 ```bash
 stratactl dev demo install --profile <profile> --region <region>   # confirm; --yes to skip
@@ -96,11 +100,19 @@ only that namespace. Small AWS charges may apply; no data is sent to Shaleio. Re
 
 ## Configuration
 
-The StrataHQ location is a literal in exactly one place —
-`stratactl/src/strata/config/defaults.toml`. Everything resolves through
-`strata.config.provider.load_settings()` in this precedence (highest first):
-CLI flag → env (`STRATA_*`) → local file (`./.stratactl.toml`, `~/.stratactl/config.toml`)
-→ AWS SSM (`/strataci/hq/*`) → packaged defaults.
+Everything resolves through `strata.config.provider.load_settings()` in this precedence
+(highest first): CLI flag → env (`STRATA_*`) → local file (`./.stratactl.toml`,
+`~/.stratactl/config.toml`) → AWS SSM (`/strataci/hq/*`) → packaged defaults
+(`stratactl/src/strata/config/defaults.toml`).
+
+No StrataHQ location is packaged. Licensed modules need two values from your Shaleio onboarding:
+
+| Setting | Environment | Local file, `[hq]` | SSM |
+|---|---|---|---|
+| Entitlement endpoint | `STRATA_HQ_ENDPOINT` | `endpoint` | `/strataci/hq/endpoint` |
+| License token | `STRATA_HQ_TOKEN` | `token` | `/strataci/hq/token` |
+
+`stratactl dev` and modules you built (`stratactl install ./my-module`) need neither.
 
 ## Versioning
 
@@ -113,5 +125,6 @@ parses them fine — the middle number just carries ecosystem meaning.
 
 ## Status
 
-MVP scaffold. See `OPEN_QUESTIONS.md` for assumptions made and decisions still
-open (notably runner IAM scoping, artifact signing, and token lifecycle).
+Released on PyPI as `stratactl`. [`CHANGELOG.md`](CHANGELOG.md) lists what each version changes;
+[`SECURITY.md`](SECURITY.md) says what StrataCTL and StrataCI may do in your account, what they check, and
+what to set yourself.

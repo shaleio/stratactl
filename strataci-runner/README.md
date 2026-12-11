@@ -15,6 +15,11 @@ uses to run OpenTofu for module + platform installs — inside *your* account, w
 | CodeBuild | `<prefix>-runner` | the ephemeral runner (`python -m strata.runner`) |
 | IAM policy | `<prefix>-operator` | attach to the engineer who runs StrataCTL |
 
+The deploy role is broad by design, and whoever chooses what a build runs holds its power: read
+[`TRUST-MODEL.md`](TRUST-MODEL.md) before granting the operator policy. Sandbox modules (the bootstrap's
+`sandbox_modules_enabled`, not part of this copy) run under the sandbox guard rails described there, and belong in a
+separate development account for production.
+
 ## The runner needs the `strata` package
 
 The runner runs `python -m strata.runner`, so it must be able to install `strata`.

@@ -7,7 +7,8 @@ Precedence (highest wins):
     4. AWS SSM Parameter Store / Secrets Manager (/strataci/hq/*)
     5. Version-controlled packaged defaults (config/defaults.toml)
 
-The StrataHQ location appears as a literal ONLY in defaults.toml. Call
+No StrataHQ location is packaged: it comes from layers 1-4 (STRATA_HQ_ENDPOINT,
+the local config file, or the SSM parameter /strataci/hq/endpoint). Call
 `load_settings()` once at startup and pass the resulting Settings object down.
 """
 

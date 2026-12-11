@@ -26,4 +26,6 @@ def run(settings, args) -> int:
         runner_logs.replay(sess, group, stream)
     else:
         print("(no log location recorded for this job)")
+    if job.get("error"):
+        print(f"--- why it failed ---\n{job['error']}")
     return 0

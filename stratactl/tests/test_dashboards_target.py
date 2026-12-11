@@ -1,5 +1,5 @@
-"""`stratactl dashboards` syncs git-registered dashboards of a StrataBI Enterprise deployment
-(dashboards-as-code is an Enterprise feature) and refuses a Developer Edition data plane."""
+"""`stratactl dashboards` syncs git-registered dashboards of a StrataBI Platform deployment
+(dashboards-as-code is a Platform feature) and refuses a StrataBI SDK data plane."""
 import types
 import unittest
 from unittest import mock
@@ -15,11 +15,11 @@ def settings(bucket="", table="", pinned=""):
         customer=types.SimpleNamespace(install_table="strataci_install_registry"))
 
 
-def enterprise_install(record):
-    return mock.patch.multiple("strata.commands.dashboards", _enterprise_record=lambda s: record)
+def platform_install(record):
+    return mock.patch.multiple("strata.commands.dashboards", _platform_record=lambda s: record)
 
 
-ENTERPRISE = {"status": "installed", "outputs": {
+PLATFORM = {"status": "installed", "outputs": {
     "system_bucket": {"value": "acme-stratabi-system", "sensitive": False},
     "dashboard_git_registry_table": {"value": "acme-dashboard-git-registry", "sensitive": False},
     "dashboard_pinned_table": {"value": "acme-dashboard-pinned", "sensitive": False}}}
@@ -32,21 +32,21 @@ def dev_install(bucket):
 
 class DashboardsTarget(unittest.TestCase):
     def setUp(self):
-        patcher = enterprise_install(None)   # no Enterprise install in these cases (and no AWS call)
+        patcher = platform_install(None)   # no Platform install in these cases (and no AWS call)
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def test_nothing_is_taken_from_a_dev_install(self):
         with dev_install("stratabi-dev-system-1"):
-            with self.assertRaisesRegex(ConfigError, "No StrataBI Enterprise deployment"):
+            with self.assertRaisesRegex(ConfigError, "No StrataBI Platform deployment"):
                 dashboards._cfg(settings(), need_registry=True)
 
-    def test_a_developer_edition_bucket_is_refused(self):
+    def test_an_sdk_bucket_is_refused(self):
         with dev_install("stratabi-dev-system-1"):
-            with self.assertRaisesRegex(ConfigError, "Developer Edition data plane.*stratabi dashboards push"):
+            with self.assertRaisesRegex(ConfigError, "StrataBI SDK data plane.*stratabi dashboards push"):
                 dashboards._cfg(settings("stratabi-dev-system-1", "t"), need_registry=True)
 
-    def test_an_enterprise_deployment_is_used(self):
+    def test_a_platform_deployment_is_used(self):
         with dev_install("stratabi-dev-system-1"):
             d = dashboards._cfg(settings("acme-stratabi-system", "acme-dashboard-git-registry"), need_registry=True)
         self.assertEqual((d.bucket, d.git_registry_table), ("acme-stratabi-system", "acme-dashboard-git-registry"))
@@ -62,22 +62,22 @@ class DashboardsTarget(unittest.TestCase):
                 dashboards._cfg(settings("acme-stratabi-system"), need_registry=True)
 
 
-class FromTheEnterpriseInstall(unittest.TestCase):
-    def test_bucket_and_tables_come_from_the_enterprise_install(self):
-        with enterprise_install(ENTERPRISE), dev_install("stratabi-dev-system-1"):
+class FromThePlatformInstall(unittest.TestCase):
+    def test_bucket_and_tables_come_from_the_platform_install(self):
+        with platform_install(PLATFORM), dev_install("stratabi-dev-system-1"):
             d = dashboards._cfg(settings(), need_registry=True)
         self.assertEqual((d.bucket, d.git_registry_table, d.pinned_table),
                          ("acme-stratabi-system", "acme-dashboard-git-registry", "acme-dashboard-pinned"))
 
     def test_explicit_settings_win(self):
-        with enterprise_install(ENTERPRISE), dev_install("x"):
+        with platform_install(PLATFORM), dev_install("x"):
             d = dashboards._cfg(settings("other-bucket", "other-table"), need_registry=True)
         self.assertEqual((d.bucket, d.git_registry_table, d.pinned_table),
                          ("other-bucket", "other-table", "acme-dashboard-pinned"))
 
     def test_an_install_without_the_outputs_still_needs_configuration(self):
-        with enterprise_install({"status": "installed", "outputs": {}}), dev_install("x"):
-            with self.assertRaisesRegex(ConfigError, "No StrataBI Enterprise deployment"):
+        with platform_install({"status": "installed", "outputs": {}}), dev_install("x"):
+            with self.assertRaisesRegex(ConfigError, "No StrataBI Platform deployment"):
                 dashboards._cfg(settings(), need_registry=True)
 
 

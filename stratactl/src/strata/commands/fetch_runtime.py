@@ -13,8 +13,10 @@ from urllib.parse import urlparse
 
 from strata import hq
 from strata.artifacts import bundle
+from strata.artifacts.source import KIND_STRATAHQ
 from strata.aws import session as aws_session
-from strata.errors import StrataError
+from strata.commands._common import signature_required
+from strata.errors import ArtifactError, StrataError
 
 
 def run(settings, args) -> int:
@@ -34,16 +36,24 @@ def run(settings, args) -> int:
     name = Path(urlparse(ent.artifact_url or "").path).name or f"{module_id}-{ent.version}.whl"
     dest = dist / name
 
-    bundle.download_url(ent.artifact_url, dest)
-    actual = bundle.verify_sha256(dest, ent.sha256)
+    try:
+        bundle.download_url(ent.artifact_url, dest)
+        actual = bundle.verify_sha256(dest, ent.sha256)
+        if ent.signature and settings.hq.public_key:
+            bundle.verify_signature(actual, ent.signature, settings.hq.public_key)
+    except ArtifactError:
+        dest.unlink(missing_ok=True)     # nothing unverified stays in the build context
+        raise
     if ent.signature and settings.hq.public_key:
-        bundle.verify_signature(actual, ent.signature, settings.hq.public_key)
         verified = "sha256 + signature"
-    elif settings.hq.require_signature:
-        raise StrataError("runtime signature required but no signature/public key available "
-                          "(set STRATA_HQ_PUBKEY).")
+    elif signature_required(settings, KIND_STRATAHQ):
+        dest.unlink(missing_ok=True)
+        raise StrataError("the StrataBI Platform wheel could not be verified: "
+                          + ("StrataHQ's signing key is not configured (set STRATA_HQ_PUBKEY; released versions "
+                             "of stratactl carry it)." if ent.signature else "StrataHQ returned no signature for it.")
+                          + " It was not kept.")
     else:
-        verified = "sha256"
+        verified = "sha256 only (STRATA_ALLOW_UNSIGNED=1)"
 
     print(f"runtime {module_id}@{ent.version} -> {dest}  ({verified} verified, account {account})")
     print(f"  build:  docker build --build-arg RUNTIME_WHEEL={dest.as_posix()} -t <image> .")

@@ -75,3 +75,32 @@ output "sandbox_launcher_policy_arn" {
   description = "Attach to what launches sandboxes (StrataDev's gateway task role): start/watch sandbox jobs, stage bundles, read the sandbox registry. Nothing else."
   value       = var.sandbox_modules_enabled ? aws_iam_policy.sandbox_launcher[0].arn : ""
 }
+
+output "sandbox_guardrails_policy_arns" {
+  description = "The Deny list on the sandbox deploy and runner roles (data, control)."
+  value       = var.sandbox_modules_enabled ? aws_iam_policy.sandbox_guardrails[*].arn : []
+}
+
+output "sandbox_iam_path" {
+  description = "Every role and policy a sandbox creates lives under this IAM path."
+  value       = var.sandbox_modules_enabled ? local.sandbox_iam_path : ""
+}
+
+output "sandbox_namespace_prefix" {
+  description = "Every resource a sandbox creates is named with this prefix (then the rest of its namespace)."
+  value       = var.sandbox_modules_enabled ? module.sandbox_policies[0].namespace_prefix : ""
+}
+
+output "sandbox_launcher_overrides" {
+  description = "The only environment variables a launcher may set when it starts a sandbox build."
+  value       = var.sandbox_modules_enabled ? module.sandbox_policies[0].launcher_overrides : []
+}
+
+output "sandbox_scp_examples" {
+  description = "EXAMPLE, not applied: the sandbox Deny list as service control policies for AWS Organizations (attach to the OU of an account that runs sandboxes beside other workloads). Review before use."
+  value       = var.sandbox_modules_enabled ? module.sandbox_policies[0].scp_examples : []
+}
+
+output "sandbox_alert_topic_arn" {
+  value = local.sbx_detect == 1 ? aws_sns_topic.sandbox_alerts[0].arn : ""
+}

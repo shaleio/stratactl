@@ -1,7 +1,7 @@
 """Official Module delivery notice.
 
 Official Modules are licensed under the StrataBI Commercial License Agreement; Section 12
-(Official Modules) of the Standard Order Terms v1.2, or a negotiated Order Form that
+(Official Modules) of the Standard Order Terms v1.3, or a negotiated Order Form that
 incorporates it, says which modules an order includes and for how long. Installing a module
 is a delivery under those order documents, not the acceptance of separate terms.
 
@@ -25,9 +25,9 @@ from strata import __version__ as _CLI_VERSION
 from strata.errors import StrataError
 
 # Bump when the wording or the fields of the notice change.
-NOTICE_VERSION = "2"
-TERMS_REF = "Standard Order Terms v1.2, Section 12 (Official Modules)"
-TERMS_URL = "https://shaleio.com/legal/StrataBI_Standard_Order_Terms_v1.2.html"
+NOTICE_VERSION = "3"
+TERMS_REF = "Standard Order Terms v1.3, Section 12 (Official Modules)"
+TERMS_URL = "https://shaleio.com/legal/StrataBI_Standard_Order_Terms_v1.3.html"
 
 # The platform products are licensed by the order itself, not delivered as modules.
 PLATFORM_IDS = frozenset({"stratabi", "stratabi_dev"})

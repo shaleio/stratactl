@@ -9,4 +9,7 @@ def run(settings, args) -> int:
         version="installed",
         cli_source="customer_s3",
         env_name=getattr(args, "env", None) or "dev",
+        assume_yes=getattr(args, "yes", False),
+        delete_data=getattr(args, "delete_data", False),
+        leave_modules=getattr(args, "leave_modules", False),
     )

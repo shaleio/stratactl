@@ -12,7 +12,8 @@ Verification policy (never a silent downgrade to hash-only):
   * signature returned + pinned key configured  -> verify signature (hard fail on mismatch)
   * require_signature set but can't verify       -> refuse, delete partial file
   * signature returned but no pinned key         -> refuse (configure STRATA_HQ_PUBKEY)
-  * no signature + not required                  -> hash-only, stated explicitly
+  * no signature at all                          -> refuse (StrataHQ signs every bundle), unless
+                                                    STRATA_ALLOW_UNSIGNED=1: then hash-only, stated explicitly
 """
 
 from __future__ import annotations
@@ -20,8 +21,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from strata.artifacts import bundle
+from strata.artifacts.source import KIND_STRATAHQ
+from strata.commands._common import signature_required
 from strata.commands.entitlement import resolve_entitlement, write_secure_json
-from strata.errors import ConfigError, StrataError
+from strata.errors import ArtifactError, ConfigError, StrataError
 
 
 def _safe_unlink(p: Path) -> None:
@@ -42,11 +45,16 @@ def run(settings, args) -> int:
         raise StrataError("StrataHQ returned no artifact URL for this entitlement.")
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    bundle.download_url(ent.artifact_url, dest)
-    actual = bundle.verify_sha256(dest, ent.sha256)
+    try:
+        bundle.download_url(ent.artifact_url, dest)
+        actual = bundle.verify_sha256(dest, ent.sha256)
+        if ent.signature and settings.hq.public_key:
+            bundle.verify_signature(actual, ent.signature, settings.hq.public_key)
+    except ArtifactError:
+        _safe_unlink(dest)           # nothing unverified stays where a pipeline would pick it up
+        raise
 
     if ent.signature and settings.hq.public_key:
-        bundle.verify_signature(actual, ent.signature, settings.hq.public_key)
         verified = "sha256 + KMS signature"
     elif settings.hq.require_signature:
         _safe_unlink(dest)
@@ -62,8 +70,13 @@ def run(settings, args) -> int:
             "signature cannot be verified. Set STRATA_HQ_PUBKEY to the pinned key; refusing to "
             "fall back to hash-only verification for the deployment bundle."
         )
+    elif signature_required(settings, KIND_STRATAHQ):
+        _safe_unlink(dest)
+        raise StrataError(
+            "StrataHQ returned no signature for this bundle, and it signs every bundle it publishes. "
+            "Refusing to write it. If this is expected, re-run with STRATA_ALLOW_UNSIGNED=1.")
     else:
-        verified = "sha256 only (no signature available)"
+        verified = "sha256 only (STRATA_ALLOW_UNSIGNED=1)"
 
     print(f"bundle {module_id}@{ent.version} -> {dest}  ({verified} verified; account {account})")
     print("  extract + deploy with your own OpenTofu pipeline (see docs: Bring your own CI/CD).")

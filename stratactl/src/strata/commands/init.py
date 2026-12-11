@@ -31,8 +31,8 @@ def _legacy_show(settings) -> int:
     print(f"  source            : {settings.source}")
     print(f"  region            : {settings.region}")
     print(f"  profile           : {settings.profile or '(default credentials)'}")
-    print(f"  HQ endpoint       : {settings.hq.endpoint}")
-    print(f"  HQ artifact bucket: {settings.hq.artifact_bucket}")
+    print(f"  HQ endpoint       : {settings.hq.endpoint or '(not set: STRATA_HQ_ENDPOINT)'}")
+    print(f"  HQ artifact bucket: {settings.hq.artifact_bucket or '(not set: optional)'}")
     print(f"  HQ token set      : {'yes' if settings.hq.token else 'no'}")
     return 0
 
@@ -193,10 +193,10 @@ def _run_stratabi(settings, args) -> int:
     if _interactive(args):
         print(f"StrataBI installation wizard  ({'updating' if existed else 'new'}: {path.name})")
         print("Answer the prompts; press Enter to accept the [default]. Ctrl-C to abort.")
-        # Enterprise deploys an ALB/Fargate stack into a VPC — discover networking and
-        # a sensible inbound default before prompting (E1/E4). Dev edition needs none.
-        edition = store.get(config, "installation", "edition", "enterprise")
-        if edition == "enterprise":
+        # The Platform deploys an ALB/Fargate stack into a VPC — discover networking and
+        # a sensible inbound default before prompting (E1/E4). StrataBI SDK needs none.
+        edition = store.get(config, "installation", "edition", "platform")
+        if edition != "sdk":
             _preflight_network(settings, config)
 
     wizard = Wizard(schema, config, interactive=_interactive(args),
@@ -216,8 +216,8 @@ def _run_stratabi(settings, args) -> int:
 
     _summary(path, [tf])
     print("\nNext:")
-    edition = store.get(config, "installation", "edition", "enterprise")
-    cmd = "install-stratabi" if edition == "enterprise" else "install-stratabi-dev"
+    edition = store.get(config, "installation", "edition", "platform")
+    cmd = "install-stratabi-dev" if edition == "sdk" else "install-stratabi"
     print(f"  review {tf}")
     print(f"  stratactl {cmd}        # deploy with the generated variables")
     return 0
@@ -231,11 +231,21 @@ def _run_module(settings, args) -> int:
     if not module_id:
         raise ConfigError("usage: strata init module <module_id>")
 
-    schema = mod_discovery.discover(
+    module_id = module_id.replace("-", "_")      # the id `install` uses (artifacts/source.py)
+    version = getattr(args, "version", None)     # given: the questions of that version in StrataHQ, not of a file here
+    explicit = getattr(args, "schema", None)
+    schema = None if version and not explicit else mod_discovery.discover(
         module_id,
-        explicit=getattr(args, "schema", None),
+        explicit=explicit,
         search_dirs=[Path.cwd(), _out_dir(args)],
     )
+    if schema is not None and not explicit:
+        print(f"Asking the settings an install.schema.json in this folder declares. --version <v> asks those of "
+              f"{module_id} in StrataHQ instead.")
+    if schema is None and explicit:
+        raise ConfigError(f"--schema {explicit}: no such file.")
+    if schema is None:      # not a module you are building here: ask the questions its published bundle declares
+        schema = _published_schema(settings, module_id, version or "latest")
     if schema is None:
         print(f"Module '{module_id}' declares no installation variables — nothing to collect.")
         print("(A module ships an install.schema.json or an install_schema block in module.json.)")
@@ -266,6 +276,25 @@ def _run_module(settings, args) -> int:
     print("\nNext:")
     print(f"  stratactl install {module_id}        # install the module")
     return 0
+
+
+def _published_schema(settings, module_id: str, version: str):
+    """The questions of the module's StrataHQ bundle. Reading them is the entitlement check `fetch-bundle` makes."""
+    from types import SimpleNamespace
+
+    from strata.commands._common import bundle_schema, check_signable, check_signing_key, signature_required
+    from strata.commands.entitlement import resolve_entitlement
+    from strata.artifacts.source import KIND_STRATAHQ
+
+    if signature_required(settings, KIND_STRATAHQ):
+        check_signing_key(settings)      # before StrataHQ is asked: its answer records a delivery
+    _, _, ent = resolve_entitlement(settings, SimpleNamespace(module=module_id, version=version))
+    if signature_required(settings, KIND_STRATAHQ):
+        check_signable(settings, module_id, ent.version, ent.signature)
+    print(f"Reading the settings {module_id}@{ent.version} asks for from its StrataHQ bundle.")
+    return bundle_schema(None, settings, module_id, {
+        "STRATA_ARTIFACT_URL": ent.artifact_url or "", "STRATA_ARTIFACT_SHA256": ent.sha256 or "",
+        "STRATA_ARTIFACT_SIGNATURE": ent.signature or ""})
 
 
 def _summary(config_path: Path, generated: list[Path]) -> None:

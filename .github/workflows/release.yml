@@ -23,9 +23,32 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install build tooling
-        run: python -m pip install --upgrade build twine pytest
+        # moto: without it the uninstall, rename and sandbox tests are skipped, not failed.
+        run: python -m pip install --upgrade build twine pytest "moto[s3,dynamodb,iam,ecr,sts]"
+      - name: The tag names this version
+        # Before PyPI: a version that is out cannot be taken back.
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          python - "${GITHUB_REF_NAME#v}" <<'PY'
+          import re, sys
+          have = re.search(r'^__version__ = "(.+)"', open("src/strata/__init__.py", encoding="utf-8").read(), re.M).group(1)
+          sys.exit(0 if have == sys.argv[1] else f"::error::the tag says {sys.argv[1]}, src/strata/__init__.py says {have}")
+          PY
       - name: Tests
-        run: python -m pytest -q || echo "no tests yet"
+        run: |
+          python -m pip install -e .
+          python -m pytest
+      - name: StrataHQ's signing key is packaged
+        # Without it this version could install nothing from StrataHQ (commands/_common.py).
+        run: |
+          python - <<'PY'
+          import base64, tomllib
+          from cryptography.hazmat.primitives.serialization import load_der_public_key
+          key = tomllib.load(open("src/strata/config/defaults.toml", "rb"))["hq"]["public_key"]
+          if not key:
+              raise SystemExit("::error::[hq] public_key is empty in src/strata/config/defaults.toml")
+          load_der_public_key(base64.b64decode(key, validate=True))
+          PY
       - name: Build wheel + sdist
         run: python -m build
       - name: Validate artifacts
@@ -48,6 +71,7 @@ jobs:
   # `repository-url` to reserve the name.
   publish-pypi:
     needs: build-and-validate
+    if: startsWith(github.ref, 'refs/tags/v')   # a manual run builds and tests only
     runs-on: ubuntu-latest
     environment: pypi            # protect with required reviewers in repo settings
     permissions:

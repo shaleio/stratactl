@@ -34,11 +34,11 @@ dependencies = [
     "pyyaml>=6",
     "platformdirs>=4",
     "jsonschema>=4",
+    "cryptography>=42",          # every StrataHQ bundle's signature is checked (artifacts/bundle.py)
 ]
 
 [project.optional-dependencies]
-# Installed in the runner image/buildspec — needed for offline bundle-signature
-# verification (Decision C). The CLI itself does not require it.
+# Nothing more than the CLI needs since signatures are always checked; kept for installs that name it.
 runner = ["cryptography>=42"]
 # Development / test tooling.
 dev = [

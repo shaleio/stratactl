@@ -1,8 +1,8 @@
-"""`stratactl dev ...` — Developer Edition lifecycle (no StrataHQ contract).
+"""`stratactl dev ...` — StrataBI SDK lifecycle (no StrataHQ contract).
 
-Thin, coherent surface over the shared install path. Developer Edition never
-contacts StrataHQ: `dev install` resolves its artifact from a public URL, your own
-S3, or the conventional customer_s3 key (see commands/platform.run_dev).
+Thin, coherent surface over the shared install path. StrataBI SDK never
+contacts StrataHQ: `dev install` fetches the SDK's GitHub release, or the URL or S3
+object you name (see commands/platform.run_dev).
 
     stratactl dev install [--source <url|s3://…|customer_s3>] [--to <version>]
     stratactl dev status
@@ -45,7 +45,10 @@ def run(settings, args) -> int:
 
     if action == "uninstall":
         return _common.launch(settings, action="uninstall", module_spec=DEV_MODULE,
-                              version="installed", cli_source="customer_s3")
+                              version="installed", cli_source="customer_s3",
+                              assume_yes=getattr(args, "yes", False),
+                              delete_data=getattr(args, "delete_data", False),
+                              leave_modules=getattr(args, "leave_modules", False))
 
     if action == "demo":
         return _demo(settings, args)
@@ -56,7 +59,7 @@ def run(settings, args) -> int:
     if action in ("status", "outputs"):
         _, rec = _record(settings)
         if not rec or rec.get("status") == installs.REMOVED:
-            print("StrataBI Dev is not installed in this account.")
+            print("StrataBI SDK is not installed in this account.")
             return 0
         if action == "status":
             print(f"module   : {DEV_MODULE}")
@@ -76,7 +79,7 @@ def run(settings, args) -> int:
     if action == "configure-local":
         _, rec = _record(settings)
         if not rec or rec.get("status") == installs.REMOVED:
-            raise StrataError("StrataBI Dev is not installed; run `stratactl dev install` first.")
+            raise StrataError("StrataBI SDK is not installed; run `stratactl dev install` first.")
         outputs = rec.get("outputs") or {}
 
         def _val(v):
@@ -103,7 +106,7 @@ def run(settings, args) -> int:
                     lines.append(f"{k}={_val(outputs[k])}")
         # ASCII-only header: this file is sourced by shells and read in PowerShell 5.1,
         # which renders a UTF-8 em dash as mojibake (e.g. "â€”"). Keep it to plain ASCII.
-        body = "# StrataBI Dev - non-secret local config (written by `stratactl dev " \
+        body = "# StrataBI SDK - non-secret local config (written by `stratactl dev " \
                "configure-local`).\n# AWS credentials are NOT written here; use your " \
                "profile / provider chain.\n" + "\n".join(lines) + "\n"
         out = getattr(args, "out", None) or ".env"
@@ -117,14 +120,14 @@ def run(settings, args) -> int:
 
 
 def _demo(settings, args) -> int:
-    """ForgeWorks AWS demo lifecycle. Delegates to the `stratabi` CLI (the Developer
-    Edition, which owns the demo logic) so StrataCTL does not import the SGCL-licensed
-    Dev Edition."""
+    """ForgeWorks AWS demo lifecycle. Delegates to the `stratabi` CLI (the StrataBI
+    SDK, which owns the demo logic) so StrataCTL does not import the SGCL-licensed
+    StrataBI SDK."""
     import shutil
     import subprocess
     if not shutil.which("stratabi"):
         raise StrataError(
-            "ForgeWorks demo requires the StrataBI Developer Edition. Install it:\n"
+            "ForgeWorks demo requires the StrataBI SDK. Install it:\n"
             "    pipx install stratabi\n"
             "then: stratactl dev demo install")
     sub = {"install": "install", "remove": "remove", "status": "status"}[args.demo_action]
@@ -140,7 +143,7 @@ def _demo(settings, args) -> int:
 
 
 def add_parser(sub: "argparse._SubParsersAction") -> None:
-    dev = sub.add_parser("dev", help="StrataBI Developer Edition lifecycle (no StrataHQ contract).")
+    dev = sub.add_parser("dev", help="StrataBI SDK lifecycle (no StrataHQ contract).")
     dsub = dev.add_subparsers(dest="dev_action", required=True)
 
     demo = dsub.add_parser("demo", help="ForgeWorks AWS demo (Athena) lifecycle.")
@@ -155,9 +158,15 @@ def add_parser(sub: "argparse._SubParsersAction") -> None:
 
     di = dsub.add_parser("install", help="Deploy the Dev data plane (HQ-free).")
     di.add_argument("--to", dest="version", default="latest")
-    di.add_argument("--source", default=None,
-                    help="Public URL (https://…/stratabi_dev.zip), s3:// URI, or 'customer_s3'.")
+    di.add_argument("--source", default=argparse.SUPPRESS,      # so `stratactl --source customer_s3 dev install` holds
+                    help="Where the bundle comes from. Default: the SDK's GitHub release. Or an https:// URL, an "
+                         "s3:// URI, or 'customer_s3' (your StrataCI bucket).")
     di.add_argument("--yes", action="store_true")
+    di.add_argument("--reconfigure", action="store_true",
+                    help="Take the settings strata.yaml sets; stored settings it does not set stay. Shows a changed "
+                         "network and asks first.")
+    di.add_argument("--allow-replace", dest="allow_replace", action="store_true",
+                    help="Let the plan destroy/replace protected infrastructure (tables, the bucket...).")
 
     dsub.add_parser("status", help="Show the installed Dev module status.")
     dsub.add_parser("outputs", help="Print recorded tofu outputs for the Dev install.")
@@ -165,8 +174,8 @@ def add_parser(sub: "argparse._SubParsersAction") -> None:
     dl = dsub.add_parser("logs", help="Show/tail logs for a Dev job.")
     dl.add_argument("job_id")
 
-    du = dsub.add_parser("uninstall", help="Destroy the Dev data plane.")
-    du.add_argument("--yes", action="store_true")
+    du = dsub.add_parser("uninstall", help="Remove the StrataBI SDK's data plane.")
+    _common.add_uninstall_flags(du)
 
     dc = dsub.add_parser("configure-local",
                          help="Write non-secret local config (.env) for the stratabi-dev app.")

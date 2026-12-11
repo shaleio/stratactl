@@ -12,13 +12,20 @@ exactly what the module declares. Two accepted forms:
          "resources": ["arn:aws:s3:::acme-iceberg-*", "arn:aws:s3:::acme-iceberg-*/*"]}
       ]
 
-  Simple (legacy / Shaleio-internal only — results in a BROAD service:* grant):
+  Simple (service names — results in a BROAD service:* grant):
       "required_permissions": ["s3", "lambda", "dynamodb"]
+
+On the main pipeline the simple form, or an empty list, deploys with the FULL deploy role (no
+session policy); nothing verifies who published the bundle, so treat it as trusting the bundle
+with that role. A sandbox deploy (strata.sandbox) always gets a session policy instead: the simple
+form grants the named services inside the sandbox's namespace, an empty list grants nothing but
+the sandbox's own state (runner/sandbox_session.py).
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -89,7 +96,8 @@ def validate(data: dict[str, Any]) -> Manifest:
         )
 
     state_key = data["state_key"]
-    if state_key.startswith("/") or ".." in state_key:
+    # It also names the one state object the module's credentials may reach: no IAM wildcard or variable in it.
+    if state_key.startswith("/") or ".." in state_key or not re.fullmatch(r"[A-Za-z0-9._/-]+", state_key):
         raise ManifestError(f"unsafe state_key '{state_key}'")
 
     delivery = data.get("delivery", "local")

@@ -1,9 +1,10 @@
-"""`stratactl dev install` deploys the Developer Edition data plane and nothing else: it names the
+"""`stratactl dev install` deploys the StrataBI SDK data plane and nothing else: it names the
 module the runner may deploy, and the runner refuses any other bundle."""
 import types
 import unittest
 from unittest import mock
 
+from strata.artifacts import sdk_release
 from strata.commands import platform
 from strata.runner.main import check_expected_module
 
@@ -12,7 +13,9 @@ class DevInstallNamesItsModule(unittest.TestCase):
     def _run(self, source):
         args = types.SimpleNamespace(source=source, version="latest", env=None, reconfigure=False,
                                      allow_replace=False)
-        with mock.patch.object(platform._common, "launch", return_value=0) as launch:
+        found = sdk_release.SdkRelease("1.9.9", "https://github.com/x/stratabi_dev-1.9.9-module.zip", "0" * 64)
+        with mock.patch.object(platform._common, "launch", return_value=0) as launch, \
+                mock.patch.object(sdk_release, "find", return_value=found):
             platform.run_dev(object(), args)
         return launch.call_args.kwargs
 

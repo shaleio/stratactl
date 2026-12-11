@@ -2,32 +2,59 @@
 # Sandbox modules (strata.sandbox) — created only when sandbox_modules_enabled.
 #
 # A sandbox is a temporary Facies of a module under development: deployed and destroyed only by
-# THIS pipeline, owned by one user, torn down when it expires. Its fences, all enforced by AWS:
-#   * its own CodeBuild project and runner role: the sandbox/ prefix of the StrataCI bucket, the
-#     sandbox registry, its own log group — none of the permanent installs' state or registry;
-#   * a narrower deploy role: module services only (no networking, containers, identity or
-#     account services), every IAM role it creates MUST carry the sandbox permissions boundary,
-#     and it can only change roles that carry it;
-#   * the boundary itself: what code running in a sandbox can ever do (no IAM, no role chaining,
-#     nothing of StrataCI's);
-#   * an hourly reaper on the same project; the limits it reads come from sandbox/config.json,
-#     which only this configuration writes (a launcher can override build environment variables,
-#     not that object).
+# THIS pipeline, owned by one user, torn down when it expires. Sandbox module code is developer
+# code, so the pipeline keeps it away from the platform (TRUST-MODEL.md, "Sandbox guard rails"):
+#   1 namespace   every resource is named <platform prefix>-sbx_<sandbox>…, roles and policies live
+#                 under the IAM path /strataci-sandbox/, and all carry the tag strata:sandbox = <id>;
+#                 the runner injects these and refuses a plan that reaches outside;
+#   2 deploy role writes only inside ONE sandbox's namespace (session tags the trust policy
+#                 requires), plus an explicit Deny list of the platform's critical pieces;
+#   3 session     the runner always adds a session policy built from the manifest;
+#   4 boundary    module code: its own namespace, the tile contract, secrets tagged for it,
+#                 kms:Decrypt only through Secrets Manager, and the same Deny list;
+#   5 runner      no credentials in files, its own state key only, sandbox/config.json written by
+#                 this configuration alone, StartBuild with allow-listed overrides only;
+#   7 detection   optional alerts (sandbox_detection.tf).
+# For production, run sandboxes in a separate development account (layer 6): same-account
+# sandboxes are for evaluation. Every policy document is in modules/sandbox_policies.
 # Administrators turn the capability off by setting sandbox_modules_enabled = false (or by
-# detaching the launcher policy from StrataDev); StrataDev has its own switch too.
+# detaching the launcher policy from StrataForge); StrataForge has its own switch too.
 # ============================================================================
 
 locals {
-  sbx             = var.sandbox_modules_enabled ? 1 : 0
-  sandbox_table   = "${var.name_prefix}_sandbox_modules"
-  sandbox_project = "${var.name_prefix}-sandbox"
-  sandbox_logs    = "/${var.name_prefix}/sandbox"
-  sandbox_prefix  = "${aws_s3_bucket.strataci.arn}/sandbox"
-  strataci_owned = [
-    aws_s3_bucket.strataci.arn, "${aws_s3_bucket.strataci.arn}/*",
-    aws_dynamodb_table.install_registry.arn, aws_dynamodb_table.jobs.arn, aws_dynamodb_table.tf_locks.arn,
-  ]
+  sbx              = var.sandbox_modules_enabled ? 1 : 0
+  sandbox_table    = "${var.name_prefix}_sandbox_modules"
+  sandbox_project  = "${var.name_prefix}-sandbox"
+  sandbox_logs     = "/${var.name_prefix}/sandbox"
+  sandbox_iam_path = "/strataci-sandbox/"
+  # Bump when sandbox/config.json gains something the runner must have: a runner refuses a
+  # pipeline whose config is older than it needs (stratactl strata.sandbox.GUARDRAILS).
+  sandbox_guardrails = 1
 }
+
+# Every IAM document of the sandbox pipeline (pure: renders offline for tests and simulation).
+module "sandbox_policies" {
+  count                      = local.sbx
+  source                     = "./modules/sandbox_policies"
+  name_prefix                = var.name_prefix
+  platform_prefix            = var.sandbox_platform_prefix
+  account_id                 = local.account
+  region                     = var.region
+  partition                  = data.aws_partition.current.partition
+  strataci_bucket            = aws_s3_bucket.strataci.bucket
+  lock_table_arn             = aws_dynamodb_table.tf_locks.arn
+  install_registry_table_arn = aws_dynamodb_table.install_registry.arn
+  jobs_table_arn             = aws_dynamodb_table.jobs.arn
+  sandbox_table_arn          = aws_dynamodb_table.sandbox[0].arn
+  runner_role_arn            = aws_iam_role.sandbox_runner[0].arn
+  sandbox_project_arn        = "arn:${data.aws_partition.current.partition}:codebuild:${var.region}:${local.account}:project/${local.sandbox_project}"
+  sandbox_log_group_arn      = aws_cloudwatch_log_group.sandbox[0].arn
+  iam_path                   = local.sandbox_iam_path
+  kms_via_services           = var.sandbox_kms_via_services
+  module_data_reads          = var.sandbox_module_data_reads
+}
+
+data "aws_partition" "current" {}
 
 resource "aws_dynamodb_table" "sandbox" {
   count        = local.sbx
@@ -64,17 +91,25 @@ resource "aws_cloudwatch_log_group" "sandbox" {
   retention_in_days = 14
 }
 
-# What the sandbox runner trusts: written here, readable by the runner, not writable by launchers.
+# What the sandbox runner trusts: written here only. The runner role, the deploy role, every
+# sandbox role and the launcher are denied writing it (guardrails policy, runner policy).
 resource "aws_s3_object" "sandbox_config" {
   count        = local.sbx
   bucket       = aws_s3_bucket.strataci.id
   key          = "sandbox/config.json"
   content_type = "application/json"
   content = jsonencode({
-    project       = local.sandbox_project
-    table         = local.sandbox_table
-    max_ttl_hours = var.sandbox_max_ttl_hours
-    boundary_arn  = aws_iam_policy.sandbox_boundary[0].arn
+    project         = local.sandbox_project
+    table           = local.sandbox_table
+    max_ttl_hours   = var.sandbox_max_ttl_hours
+    boundary_arn    = aws_iam_policy.sandbox_boundary[0].arn
+    guardrails      = local.sandbox_guardrails
+    deploy_role_arn = aws_iam_role.sandbox_deploy[0].arn
+    platform_prefix = var.sandbox_platform_prefix
+    iam_path        = local.sandbox_iam_path
+    account_id      = local.account
+    region          = var.region
+    partition       = data.aws_partition.current.partition
   })
 }
 
@@ -83,50 +118,32 @@ resource "aws_s3_object" "sandbox_config" {
 # ----------------------------------------------------------------------------
 resource "aws_iam_policy" "sandbox_boundary" {
   count       = local.sbx
-  name        = "${var.name_prefix}-sandbox-boundary"
+  name        = module.sandbox_policies[0].boundary_name
   description = "Permissions boundary for IAM roles created by StrataCI sandbox modules."
+  policy      = module.sandbox_policies[0].boundary_policy
 
-  policy = jsonencode({
-    Version = "2012-10-17",
-    Statement = [
-      {
-        Sid    = "WhatModuleCodeUses",
-        Effect = "Allow",
-        Action = [
-          "s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:GetBucketLocation",
-          "dynamodb:*", "sqs:*", "sns:Publish", "events:PutEvents", "states:StartExecution", "states:DescribeExecution",
-          "athena:*", "glue:Get*", "glue:BatchGet*", "lambda:InvokeFunction",
-          "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents",
-          "cloudwatch:PutMetricData", "xray:PutTraceSegments", "xray:PutTelemetryRecords",
-          "ssm:GetParameter", "ssm:GetParameters", "secretsmanager:GetSecretValue",
-          "kms:Decrypt", "kms:GenerateDataKey", "bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream", "bedrock:Converse",
-          "ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface",
-          # Data-plane access for StrataForge's module templates (2026-11): Kinesis (stream), OpenSearch
-          # (opensearch: query an existing domain or Serverless collection) and the Redshift Data API
-          # (the Redshift connector). Each module's own role policy still scopes the resources.
-          "kinesis:PutRecord", "kinesis:PutRecords", "kinesis:GetRecords", "kinesis:GetShardIterator",
-          "kinesis:DescribeStream", "kinesis:DescribeStreamSummary", "kinesis:ListShards", "kinesis:SubscribeToShard",
-          "es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpHead", "aoss:APIAccessAll",
-          "redshift-data:ExecuteStatement", "redshift-data:BatchExecuteStatement", "redshift-data:DescribeStatement",
-          "redshift-data:GetStatementResult", "redshift-data:CancelStatement",
-          "redshift-serverless:GetCredentials", "redshift:GetClusterCredentialsWithIAM",
-        ],
-        Resource = "*"
-      },
-      {
-        Sid      = "NeverFromASandbox",
-        Effect   = "Deny",
-        Action   = ["iam:*", "organizations:*", "account:*", "sts:AssumeRole", "codebuild:*", "cloudformation:*"],
-        Resource = "*"
-      },
-      {
-        Sid      = "NotStrataCIsOwn",
-        Effect   = "Deny",
-        Action   = ["s3:*", "dynamodb:*"],
-        Resource = local.strataci_owned
-      }
-    ]
-  })
+  lifecycle {
+    precondition {
+      condition     = length(module.sandbox_policies[0].boundary_policy) <= 6144
+      error_message = "The sandbox boundary is over IAM's 6,144-character limit for a managed policy (a long sandbox_platform_prefix or region?)."
+    }
+  }
+}
+
+# The Deny list (the platform's critical pieces and StrataCI's own resources), on the deploy and
+# runner roles. The same statements are the example SCP (output sandbox_scp_examples).
+resource "aws_iam_policy" "sandbox_guardrails" {
+  count       = local.sbx * 2
+  name        = module.sandbox_policies[0].guardrails_names[count.index]
+  description = "What StrataCI's sandbox pipeline may never touch (${count.index == 0 ? "data" : "control"})."
+  policy      = module.sandbox_policies[0].guardrails_policies[count.index]
+
+  lifecycle {
+    precondition {
+      condition     = length(module.sandbox_policies[0].guardrails_policies[count.index]) <= 6144
+      error_message = "A sandbox guardrails policy is over IAM's 6,144-character limit for a managed policy."
+    }
+  }
 }
 
 # ----------------------------------------------------------------------------
@@ -142,125 +159,37 @@ resource "aws_iam_role" "sandbox_runner" {
 }
 
 resource "aws_iam_role_policy" "sandbox_runner" {
-  count = local.sbx
-  name  = "${var.name_prefix}-sandbox-runner-policy"
-  role  = aws_iam_role.sandbox_runner[0].id
-  policy = jsonencode({
-    Version = "2012-10-17",
-    Statement = [
-      {
-        Sid      = "SandboxStateBundlesAndConfig",
-        Effect   = "Allow",
-        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-        Resource = "${local.sandbox_prefix}/*"
-      },
-      {
-        Sid       = "ListOnlyTheSandboxPrefix",
-        Effect    = "Allow",
-        Action    = ["s3:ListBucket"],
-        Resource  = aws_s3_bucket.strataci.arn,
-        Condition = { StringLike = { "s3:prefix" = ["sandbox/*"] } }
-      },
-      {
-        Sid    = "SandboxRegistryAndJobs",
-        Effect = "Allow",
-        Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:Scan"],
-        Resource = [aws_dynamodb_table.sandbox[0].arn, "${aws_dynamodb_table.sandbox[0].arn}/index/*",
-        aws_dynamodb_table.jobs.arn]
-      },
-      {
-        # The sandbox state backend runs with this role (the deploy role is denied StrataCI's own
-        # resources): locks on sandbox state keys only, never the main pipeline's.
-        Sid       = "SandboxStateLocksOnly",
-        Effect    = "Allow",
-        Action    = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"],
-        Resource  = aws_dynamodb_table.tf_locks.arn,
-        Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["${aws_s3_bucket.strataci.bucket}/sandbox/*"] } }
-      },
-      {
-        Sid      = "SandboxLogs",
-        Effect   = "Allow",
-        Action   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:CreateLogGroup"],
-        Resource = [aws_cloudwatch_log_group.sandbox[0].arn, "${aws_cloudwatch_log_group.sandbox[0].arn}:*"]
-      },
-      {
-        Sid      = "AssumeTheSandboxDeployRoleOnly",
-        Effect   = "Allow",
-        Action   = ["sts:AssumeRole"],
-        Resource = aws_iam_role.sandbox_deploy[0].arn
-      }
-    ]
-  })
+  count  = local.sbx
+  name   = "${var.name_prefix}-sandbox-runner-policy"
+  role   = aws_iam_role.sandbox_runner[0].id
+  policy = module.sandbox_policies[0].runner_policy
 }
 
+resource "aws_iam_role_policy_attachment" "sandbox_runner_guardrails" {
+  count      = local.sbx * 2
+  role       = aws_iam_role.sandbox_runner[0].name
+  policy_arn = aws_iam_policy.sandbox_guardrails[count.index].arn
+}
+
+# Assumed only by the sandbox runner, and only with the sandbox's id and namespace as session tags:
+# its allows name resources through those tags, so a session reaches one sandbox's namespace.
 resource "aws_iam_role" "sandbox_deploy" {
-  count = local.sbx
-  name  = "${var.name_prefix}-sandbox-deploy-role"
-  assume_role_policy = jsonencode({
-    Version   = "2012-10-17",
-    Statement = [{ Effect = "Allow", Principal = { AWS = aws_iam_role.sandbox_runner[0].arn }, Action = "sts:AssumeRole" }]
-  })
+  count              = local.sbx
+  name               = "${var.name_prefix}-sandbox-deploy-role"
+  assume_role_policy = module.sandbox_policies[0].deploy_trust_policy
 }
 
 resource "aws_iam_role_policy" "sandbox_deploy" {
-  count = local.sbx
-  name  = "${var.name_prefix}-sandbox-deploy-policy"
-  role  = aws_iam_role.sandbox_deploy[0].id
-  policy = jsonencode({
-    Version = "2012-10-17",
-    Statement = [
-      {
-        # What module OpenTofu creates for Lambda-backed tiles and pages. No networking, containers,
-        # load balancers, identity pools or account services: a module that needs those is not a
-        # sandbox candidate (install it as a Facies through the main pipeline instead).
-        Sid    = "ModuleServices",
-        Effect = "Allow",
-        Action = [
-          "lambda:*", "logs:*", "s3:*", "dynamodb:*", "sqs:*", "sns:*", "events:*", "scheduler:*", "states:*", "kinesis:*",
-          "athena:*", "glue:*", "apigateway:*", "cloudwatch:*", "xray:*",
-          "ssm:GetParameter*", "ssm:PutParameter", "ssm:DeleteParameter*", "ssm:AddTagsToResource", "ssm:ListTagsForResource",
-          "ssm:DescribeParameters", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey*", "kms:DescribeKey", "ec2:Describe*",
-          "iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
-          "iam:ListInstanceProfilesForRole", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions",
-          "iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion",
-          "iam:TagRole", "iam:UntagRole", "iam:TagPolicy", "iam:UntagPolicy", "iam:DeleteRole",
-          "sts:GetCallerIdentity",
-        ],
-        Resource = "*"
-      },
-      {
-        # Roles exist only with the boundary on them...
-        Sid       = "RolesOnlyWithTheBoundary",
-        Effect    = "Allow",
-        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy"],
-        Resource  = "*",
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = aws_iam_policy.sandbox_boundary[0].arn } }
-      },
-      {
-        # ...and can be handed only to the services module code runs on.
-        Sid       = "PassRolesToModuleServices",
-        Effect    = "Allow",
-        Action    = ["iam:PassRole"],
-        Resource  = "*",
-        Condition = { StringEquals = { "iam:PassedToService" = ["lambda.amazonaws.com", "states.amazonaws.com", "events.amazonaws.com", "scheduler.amazonaws.com", "apigateway.amazonaws.com"] } }
-      },
-      {
-        Sid    = "TheBoundaryStays",
-        Effect = "Deny",
-        Action = ["iam:DeleteRolePermissionsBoundary", "iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile",
-          "iam:CreateOpenIDConnectProvider", "iam:CreateSAMLProvider", "iam:UpdateAssumeRolePolicy",
-          "sts:AssumeRoleWithSAML", "sts:AssumeRoleWithWebIdentity", "sts:GetFederationToken",
-        "organizations:*", "account:*", "codebuild:*", "cloudformation:*"],
-        Resource = "*"
-      },
-      {
-        Sid      = "NotStrataCIsOwn",
-        Effect   = "Deny",
-        Action   = ["s3:*", "dynamodb:*"],
-        Resource = local.strataci_owned
-      }
-    ]
-  })
+  count  = local.sbx
+  name   = "${var.name_prefix}-sandbox-deploy-policy"
+  role   = aws_iam_role.sandbox_deploy[0].id
+  policy = module.sandbox_policies[0].deploy_policy
+}
+
+resource "aws_iam_role_policy_attachment" "sandbox_deploy_guardrails" {
+  count      = local.sbx * 2
+  role       = aws_iam_role.sandbox_deploy[0].name
+  policy_arn = aws_iam_policy.sandbox_guardrails[count.index].arn
 }
 
 resource "aws_codebuild_project" "sandbox" {
@@ -283,6 +212,7 @@ resource "aws_codebuild_project" "sandbox" {
       name  = "STRATA_SANDBOX_PIPELINE"
       value = "1"
     }
+    # The runner takes the deploy role from sandbox/config.json; this is for older runners only.
     environment_variable {
       name  = "STRATA_DEPLOY_ROLE_ARN"
       value = aws_iam_role.sandbox_deploy[0].arn
@@ -349,10 +279,8 @@ resource "aws_iam_role_policy" "sandbox_schedule" {
   count = local.sbx
   name  = "${var.name_prefix}-sandbox-schedule-policy"
   role  = aws_iam_role.sandbox_schedule[0].id
-  policy = jsonencode({
-    Version   = "2012-10-17",
-    Statement = [{ Effect = "Allow", Action = ["codebuild:StartBuild"], Resource = aws_codebuild_project.sandbox[0].arn }]
-  })
+  # StartBuild with STRATA_ACTION=sandbox_reap and nothing else.
+  policy = module.sandbox_policies[0].schedule_policy
 }
 
 resource "aws_cloudwatch_event_rule" "sandbox_reap" {
@@ -373,46 +301,18 @@ resource "aws_cloudwatch_event_target" "sandbox_reap" {
 }
 
 # ----------------------------------------------------------------------------
-# What a launcher (StrataDev's gateway) may do: stage a bundle, start and watch sandbox jobs, read
-# the registry. It cannot write state, config or the registry, and cannot touch the main runner.
+# What a launcher (StrataForge's gateway) may do: stage a bundle, start and watch sandbox jobs, read
+# the registry. It cannot write state, config or the registry, cannot touch the main runner, and a
+# build it starts carries only the job spec (STRATA_ACTION install/destroy, STRATA_MODULE,
+# STRATA_JOB_ID, STRATA_SANDBOX_OWNER, STRATA_ARTIFACT_S3, STRATA_ARTIFACT_SHA256,
+# STRATA_SANDBOX_TTL_HOURS): no other environment override, no buildspec, image, role or
+# source override. Who reaches it is StrataForge's to decide (a signed, RBAC-authorized developer).
 # ----------------------------------------------------------------------------
 resource "aws_iam_policy" "sandbox_launcher" {
-  count       = local.sbx
-  name        = "${var.name_prefix}-sandbox-launcher"
+  count = local.sbx
+  name  = "${var.name_prefix}-sandbox-launcher"
+  # A policy's description cannot be changed in place: a new text would replace the policy, which fails while
+  # StrataForge's gateway role has it attached. Keep this text (StrataDev is StrataForge's former name).
   description = "Launch and watch StrataCI sandbox jobs (attach to StrataDev's gateway task role)."
-  policy = jsonencode({
-    Version = "2012-10-17",
-    Statement = [
-      {
-        Sid      = "StartAndWatchSandboxJobs",
-        Effect   = "Allow",
-        Action   = ["codebuild:StartBuild", "codebuild:BatchGetBuilds"],
-        Resource = aws_codebuild_project.sandbox[0].arn
-      },
-      {
-        Sid      = "ReadSandboxLogs",
-        Effect   = "Allow",
-        Action   = ["logs:GetLogEvents", "logs:FilterLogEvents", "logs:DescribeLogStreams"],
-        Resource = [aws_cloudwatch_log_group.sandbox[0].arn, "${aws_cloudwatch_log_group.sandbox[0].arn}:*"]
-      },
-      {
-        Sid      = "StageBundles",
-        Effect   = "Allow",
-        Action   = ["s3:PutObject", "s3:GetObject"],
-        Resource = "${local.sandbox_prefix}/bundles/*"
-      },
-      {
-        Sid      = "ReadTheRegistry",
-        Effect   = "Allow",
-        Action   = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan"],
-        Resource = [aws_dynamodb_table.sandbox[0].arn, "${aws_dynamodb_table.sandbox[0].arn}/index/*"]
-      },
-      {
-        Sid      = "RecordJobs",
-        Effect   = "Allow",
-        Action   = ["dynamodb:PutItem", "dynamodb:GetItem"],
-        Resource = aws_dynamodb_table.jobs.arn
-      }
-    ]
-  })
+  policy      = module.sandbox_policies[0].launcher_policy
 }

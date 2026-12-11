@@ -1,0 +1,557 @@
+{
+  "_example": "NOT APPLIED. The StrataCI sandbox Deny list as three AWS Organizations service control policies (each under the 5,120-character limit), for the sandbox principals only (roles under /strataci-sandbox/, strataci-sandbox-deploy-role, strataci-sandbox-runner-role). Replace 111122223333, us-east-1, strataci and stratabi with your account, region and prefixes, or use the bootstrap output sandbox_scp_examples. Attach each policy separately (the _example key is not part of an SCP). See TRUST-MODEL.md, recommendation 6.",
+  "policies": [
+    {
+      "Statement": [
+        {
+          "Action": [
+            "dynamodb:*"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": [
+            "arn:aws:dynamodb:*:111122223333:table/stratabi_roles*",
+            "arn:aws:dynamodb:*:111122223333:table/stratabi_user_roles*",
+            "arn:aws:dynamodb:*:111122223333:table/stratabi_source_registry*",
+            "arn:aws:dynamodb:*:111122223333:table/stratabi_external_blocks*",
+            "arn:aws:dynamodb:*:111122223333:table/stratabi_knowledge_*",
+            "arn:aws:dynamodb:*:111122223333:table/stratabi_tile_status*",
+            "arn:aws:dynamodb:*:111122223333:table/stratabi-dashboard-*",
+            "arn:aws:dynamodb:us-east-1:111122223333:table/strataci_install_registry",
+            "arn:aws:dynamodb:us-east-1:111122223333:table/strataci_install_registry/*"
+          ],
+          "Sid": "PlatformControlTables"
+        },
+        {
+          "Action": [
+            "dynamodb:*"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            },
+            "ArnNotLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": [
+            "arn:aws:dynamodb:us-east-1:111122223333:table/strataci_jobs",
+            "arn:aws:dynamodb:us-east-1:111122223333:table/strataci_jobs/*",
+            "arn:aws:dynamodb:us-east-1:111122223333:table/strataci_sandbox_modules",
+            "arn:aws:dynamodb:us-east-1:111122223333:table/strataci_sandbox_modules/*"
+          ],
+          "Sid": "StrataCIJobsAndSandboxesAreTheRunners"
+        },
+        {
+          "Action": [
+            "dynamodb:*"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            },
+            "ForAnyValue:StringNotLike": {
+              "dynamodb:LeadingKeys": [
+                "sbx_*"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": [
+            "arn:aws:dynamodb:us-east-1:111122223333:table/stratabi_module_registry*"
+          ],
+          "Sid": "ModuleRegistrySandboxRowsOnly"
+        },
+        {
+          "Action": [
+            "dynamodb:*"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            },
+            "ForAnyValue:StringNotLike": {
+              "dynamodb:LeadingKeys": [
+                "strataci-111122223333-us-east-1/sandbox/*"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": [
+            "arn:aws:dynamodb:us-east-1:111122223333:table/strataci_tf_locks"
+          ],
+          "Sid": "StateLocksForSandboxStateOnly"
+        },
+        {
+          "Action": [
+            "dynamodb:CreateTable",
+            "dynamodb:DeleteTable",
+            "dynamodb:UpdateTable",
+            "dynamodb:*Resource*",
+            "dynamodb:*Backup*",
+            "dynamodb:Restore*",
+            "dynamodb:*Export*",
+            "dynamodb:ImportTable",
+            "dynamodb:UpdateTimeToLive",
+            "dynamodb:PartiQL*",
+            "dynamodb:*KinesisStreamingDestination",
+            "dynamodb:*Replica*",
+            "dynamodb:*GlobalTable*"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": [
+            "arn:aws:dynamodb:us-east-1:111122223333:table/stratabi_module_registry*",
+            "arn:aws:dynamodb:us-east-1:111122223333:table/strataci_tf_locks"
+          ],
+          "Sid": "SharedTablesStay"
+        },
+        {
+          "Action": [
+            "s3:PutObject*",
+            "s3:DeleteObject*",
+            "s3:RestoreObject",
+            "s3:ReplicateObject",
+            "s3:PutReplicationConfiguration"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": [
+            "arn:aws:s3:::stratabi-system-111122223333/system/*",
+            "arn:aws:s3:::stratabi-system-111122223333/analyst/dashboards/*",
+            "arn:aws:s3:::stratabi-system-111122223333/analyst/themes/*",
+            "arn:aws:s3:::stratabi-system-111122223333/external-blocks/*",
+            "arn:aws:s3:::strataci-111122223333-us-east-1/sandbox/config.json",
+            "arn:aws:s3:::strataci-111122223333-us-east-1/sandbox/bundles/*",
+            "arn:aws:s3:::strataci-111122223333-us-east-1/config/*",
+            "arn:aws:s3:::strataci-111122223333-us-east-1/artifacts/*",
+            "arn:aws:s3:::strataci-111122223333-us-east-1/bootstrap/*"
+          ],
+          "Sid": "PlatformSettingsAndContent"
+        }
+      ],
+      "Version": "2012-10-17"
+    },
+    {
+      "Statement": [
+        {
+          "Action": [
+            "s3:GetObject*"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": [
+            "arn:aws:s3:::stratabi-system-111122223333/system/admin/*",
+            "arn:aws:s3:::strataci-111122223333-us-east-1/config/*",
+            "arn:aws:s3:::strataci-111122223333-us-east-1/bootstrap/*"
+          ],
+          "Sid": "PlatformSecretsInBuckets"
+        },
+        {
+          "Action": [
+            "s3:PutObject*",
+            "s3:DeleteObject*",
+            "s3:RestoreObject",
+            "s3:ReplicateObject",
+            "s3:PutReplicationConfiguration"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "NotResource": [
+            "arn:aws:s3:::stratabi-sbx-*",
+            "arn:aws:s3:::stratabi-sbx-*/*",
+            "arn:aws:s3:::stratabi-system-111122223333/*",
+            "arn:aws:s3:::strataci-111122223333-us-east-1/sandbox/*"
+          ],
+          "Sid": "ObjectWritesOnlyInTheNamespace"
+        },
+        {
+          "Action": [
+            "s3:CreateBucket",
+            "s3:DeleteBucket*",
+            "s3:PutBucket*",
+            "s3:Put*Configuration",
+            "s3:PutAccessPointPolicy",
+            "s3:DeleteAccessPoint*"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "NotResource": [
+            "arn:aws:s3:::stratabi-sbx-*"
+          ],
+          "Sid": "BucketsOnlyInTheNamespace"
+        },
+        {
+          "Action": [
+            "lambda:CreateFunction",
+            "lambda:DeleteFunction",
+            "lambda:UpdateFunctionCode",
+            "lambda:UpdateFunctionConfiguration",
+            "lambda:PublishVersion",
+            "lambda:CreateAlias",
+            "lambda:UpdateAlias",
+            "lambda:DeleteAlias",
+            "lambda:AddPermission",
+            "lambda:RemovePermission",
+            "lambda:Put*",
+            "lambda:DeleteFunctionConcurrency",
+            "lambda:DeleteFunctionEventInvokeConfig",
+            "lambda:UpdateFunctionEventInvokeConfig",
+            "lambda:DeleteProvisionedConcurrencyConfig",
+            "lambda:DeleteFunctionCodeSigningConfig",
+            "lambda:PublishLayerVersion",
+            "lambda:DeleteLayerVersion",
+            "lambda:AddLayerVersionPermission",
+            "lambda:RemoveLayerVersionPermission",
+            "lambda:CreateFunctionUrlConfig",
+            "lambda:UpdateFunctionUrlConfig",
+            "lambda:DeleteFunctionUrlConfig"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "NotResource": [
+            "arn:aws:lambda:*:111122223333:function:stratabi-sbx_*",
+            "arn:aws:lambda:*:111122223333:layer:stratabi-sbx_*"
+          ],
+          "Sid": "FunctionsOnlyInTheNamespace"
+        },
+        {
+          "Action": [
+            "lambda:InvokeFunction",
+            "lambda:InvokeAsync",
+            "lambda:InvokeWithResponseStream"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "NotResource": [
+            "arn:aws:lambda:*:111122223333:function:stratabi-sbx_*",
+            "arn:aws:lambda:*:111122223333:layer:stratabi-sbx_*",
+            "arn:aws:lambda:us-east-1:111122223333:function:stratabi-status-writer"
+          ],
+          "Sid": "InvokeOnlyTheNamespaceAndTheStatusWriter"
+        },
+        {
+          "Action": [
+            "iam:CreateRole",
+            "iam:DeleteRole",
+            "iam:UpdateRole",
+            "iam:UpdateRoleDescription",
+            "iam:UpdateAssumeRolePolicy",
+            "iam:PutRolePolicy",
+            "iam:DeleteRolePolicy",
+            "iam:AttachRolePolicy",
+            "iam:DetachRolePolicy",
+            "iam:PutRolePermissionsBoundary",
+            "iam:DeleteRolePermissionsBoundary",
+            "iam:TagRole",
+            "iam:UntagRole",
+            "iam:PassRole"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "NotResource": [
+            "arn:aws:iam::111122223333:role/strataci-sandbox/*"
+          ],
+          "Sid": "RolesOnlyOnTheSandboxPath"
+        }
+      ],
+      "Version": "2012-10-17"
+    },
+    {
+      "Statement": [
+        {
+          "Action": [
+            "iam:CreatePolicy",
+            "iam:CreatePolicyVersion",
+            "iam:SetDefaultPolicyVersion",
+            "iam:DeletePolicy",
+            "iam:DeletePolicyVersion",
+            "iam:TagPolicy",
+            "iam:UntagPolicy"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "NotResource": [
+            "arn:aws:iam::111122223333:policy/strataci-sandbox/*"
+          ],
+          "Sid": "PoliciesOnlyOnTheSandboxPath"
+        },
+        {
+          "Action": [
+            "iam:CreatePolicy",
+            "iam:CreatePolicyVersion",
+            "iam:SetDefaultPolicyVersion",
+            "iam:DeletePolicy",
+            "iam:DeletePolicyVersion",
+            "iam:TagPolicy",
+            "iam:UntagPolicy"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": [
+            "arn:aws:iam::111122223333:policy/strataci-sandbox-boundary",
+            "arn:aws:iam::111122223333:policy/strataci-sandbox-guardrails-data",
+            "arn:aws:iam::111122223333:policy/strataci-sandbox-guardrails-control"
+          ],
+          "Sid": "TheBoundaryAndTheGuardrailsStay"
+        },
+        {
+          "Action": [
+            "iam:DeleteRolePermissionsBoundary",
+            "iam:UpdateAssumeRolePolicy",
+            "iam:CreateUser",
+            "iam:CreateAccessKey",
+            "iam:CreateLoginProfile",
+            "iam:UpdateLoginProfile",
+            "iam:AttachUserPolicy",
+            "iam:PutUserPolicy",
+            "iam:AddUserToGroup",
+            "iam:CreateServiceSpecificCredential",
+            "iam:UploadSSHPublicKey",
+            "iam:UploadSigningCertificate",
+            "iam:CreateOpenIDConnectProvider",
+            "iam:UpdateOpenIDConnectProviderThumbprint",
+            "iam:AddClientIDToOpenIDConnectProvider",
+            "iam:CreateSAMLProvider",
+            "iam:UpdateSAMLProvider",
+            "iam:UpdateAccountPasswordPolicy",
+            "iam:DeleteAccountPasswordPolicy",
+            "sts:AssumeRoleWithSAML",
+            "sts:AssumeRoleWithWebIdentity",
+            "sts:GetFederationToken",
+            "organizations:*",
+            "account:*",
+            "cloudformation:*",
+            "codebuild:Create*",
+            "codebuild:Update*",
+            "codebuild:Delete*",
+            "codebuild:StartBuild*",
+            "codebuild:RetryBuild*",
+            "codebuild:Import*",
+            "codebuild:PutResourcePolicy",
+            "cloudtrail:StopLogging",
+            "cloudtrail:DeleteTrail",
+            "cloudtrail:UpdateTrail",
+            "cloudtrail:Put*",
+            "config:Stop*",
+            "config:Delete*",
+            "config:Put*"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "NoIdentitiesFederationOrAccountChanges"
+        },
+        {
+          "Action": [
+            "secretsmanager:CreateSecret",
+            "secretsmanager:PutSecretValue",
+            "secretsmanager:UpdateSecret*",
+            "secretsmanager:DeleteSecret",
+            "secretsmanager:RestoreSecret",
+            "secretsmanager:TagResource",
+            "secretsmanager:UntagResource",
+            "secretsmanager:PutResourcePolicy",
+            "secretsmanager:DeleteResourcePolicy",
+            "secretsmanager:*Rotat*",
+            "secretsmanager:*Replica*",
+            "kms:PutKeyPolicy",
+            "kms:ScheduleKeyDeletion",
+            "kms:Disable*",
+            "kms:CreateKey",
+            "kms:CreateAlias",
+            "kms:UpdateAlias",
+            "kms:DeleteAlias",
+            "kms:TagResource",
+            "kms:UntagResource",
+            "kms:ImportKeyMaterial",
+            "kms:ReplicateKey"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "SecretsAndKeysAreNotManagedHere"
+        },
+        {
+          "Action": [
+            "kms:CreateGrant"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            },
+            "StringNotLike": {
+              "kms:ViaService": "lambda.*.amazonaws.com"
+            }
+          },
+          "Effect": "Deny",
+          "Resource": "*",
+          "Sid": "GrantsOnlyThroughLambda"
+        },
+        {
+          "Action": [
+            "logs:DeleteLogGroup",
+            "logs:DeleteLogStream",
+            "logs:PutRetentionPolicy",
+            "logs:DeleteRetentionPolicy",
+            "logs:*SubscriptionFilter",
+            "logs:*KmsKey",
+            "logs:*DataProtectionPolicy",
+            "logs:Untag*",
+            "events:PutRule",
+            "events:DeleteRule",
+            "events:DisableRule",
+            "events:PutTargets",
+            "events:RemoveTargets",
+            "sns:DeleteTopic",
+            "sns:SetTopicAttributes",
+            "sns:AddPermission",
+            "sns:RemovePermission",
+            "sns:Subscribe",
+            "sns:Unsubscribe"
+          ],
+          "Condition": {
+            "ArnLike": {
+              "aws:PrincipalArn": [
+                "arn:aws:iam::111122223333:role/strataci-sandbox/*",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-deploy-role",
+                "arn:aws:iam::111122223333:role/strataci-sandbox-runner-role"
+              ]
+            }
+          },
+          "Effect": "Deny",
+          "Resource": [
+            "arn:aws:logs:*:111122223333:log-group:/strataci/*",
+            "arn:aws:events:*:111122223333:rule/strataci-*",
+            "arn:aws:sns:*:111122223333:strataci-*"
+          ],
+          "Sid": "StrataCIsLogsRulesAndTopics"
+        }
+      ],
+      "Version": "2012-10-17"
+    }
+  ]
+}

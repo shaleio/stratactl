@@ -179,7 +179,7 @@ class TestFetchBundle(_Base):
                     fetch_bundle.run(_settings(public_key=None, require_signature=False), args)
             self.assertFalse(out.exists())
 
-    def test_hash_only_allowed_when_no_signature(self):
+    def test_no_signature_is_refused_unless_unsigned_is_allowed(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "module.zip"
             args = SimpleNamespace(module="stratabi", version="1.7.1", output=str(out), metadata=None)
@@ -187,10 +187,30 @@ class TestFetchBundle(_Base):
             with mock.patch.object(entitlement.hq, "check_entitlement", return_value=ent), \
                  mock.patch.object(fetch_bundle.bundle, "download_url", side_effect=self._download_creates()), \
                  mock.patch.object(fetch_bundle.bundle, "verify_sha256", return_value=SHA), \
-                 redirect_stdout(io.StringIO()):
-                rc = fetch_bundle.run(_settings(public_key=None, require_signature=False), args)
+                 redirect_stdout(io.StringIO()) as said:
+                for key in ("PINNEDKEY", None):
+                    with self.assertRaisesRegex(StrataError, "no signature"):
+                        fetch_bundle.run(_settings(public_key=key, require_signature=False), args)
+                    self.assertFalse(out.exists())
+                with mock.patch.dict("os.environ", {"STRATA_ALLOW_UNSIGNED": "1"}):
+                    rc = fetch_bundle.run(_settings(public_key=None, require_signature=False), args)
             self.assertEqual(rc, 0)
             self.assertTrue(out.is_file())
+            self.assertIn("sha256 only (STRATA_ALLOW_UNSIGNED=1)", said.getvalue())
+
+    def test_a_bundle_that_fails_its_check_is_not_left_behind(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "module.zip"
+            args = SimpleNamespace(module="stratabi", version="1.7.1", output=str(out), metadata=None)
+            for failing in ("verify_sha256", "verify_signature"):
+                with mock.patch.object(entitlement.hq, "check_entitlement", return_value=_ent()), \
+                     mock.patch.object(fetch_bundle.bundle, "download_url", side_effect=self._download_creates()), \
+                     mock.patch.object(fetch_bundle.bundle, "verify_sha256", return_value=SHA), \
+                     mock.patch.object(fetch_bundle.bundle, "verify_signature"), \
+                     mock.patch.object(fetch_bundle.bundle, failing, side_effect=ArtifactError("no")):
+                    with self.assertRaises(ArtifactError):
+                        fetch_bundle.run(_settings(public_key="PINNEDKEY"), args)
+                self.assertFalse(out.exists(), failing)
 
     def test_expired_url_download_fails(self):
         with tempfile.TemporaryDirectory() as d:

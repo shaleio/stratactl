@@ -94,7 +94,10 @@ def check_entitlement(hq: HQConfig, customer_id: str, module_id: str,
     and how the operator confirmed it. HQ stores it on the account-stamped delivery record;
     it is not an acceptance of separate terms (Standard Order Terms 12.6)."""
     if not hq.endpoint:
-        raise ConfigError("StrataHQ endpoint is not configured.")
+        raise ConfigError(
+            "No StrataHQ endpoint. Set STRATA_HQ_ENDPOINT (your onboarding gives the value), add "
+            "endpoint under [hq] in your config file, or store it in SSM (/strataci/hq/endpoint)."
+        )
     if not hq.token:
         raise ConfigError(
             "No StrataHQ license token. Set STRATA_HQ_TOKEN, add it to your "
@@ -116,9 +119,10 @@ def check_entitlement(hq: HQConfig, customer_id: str, module_id: str,
     status, raw = _send(session, url, payload, hq, region, timeout)
     if status in (401, 403):
         raise EntitlementDenied(
-            f"StrataHQ denied {module_id}@{version} (HTTP {status}). "
-            "Check that you are signing from the licensed AWS account and that "
-            "the license token is valid."
+            f"StrataHQ denied {module_id}@{version} (HTTP {status}). It gives one answer for three causes: AWS account "
+            f"{customer_id} has no license for {module_id}, the request was not signed from the licensed account, or "
+            "the license token (STRATA_HQ_TOKEN) is missing or wrong. If the account and the token are right, ask "
+            "info@shaleio.com to check the license."
         )
     if status >= 400:
         detail = raw[:300].decode("utf-8", "replace")

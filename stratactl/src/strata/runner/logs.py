@@ -11,8 +11,11 @@ import time
 from typing import Optional
 
 
-def stream_build(session, build_id: str, poll_seconds: int = 3) -> str:
-    """Tail a CodeBuild build's logs to stdout. Returns the final build status."""
+def stream_build(session, build_id: str, poll_seconds: int = 3, shown: Optional[list[str]] = None) -> str:
+    """Tail a CodeBuild build's logs to stdout. Returns the final build status.
+
+    CloudWatch can deliver lines late, behind the point already read, and those are never shown: what must reach the
+    operator is in the job record too. `shown` collects what was printed, so the caller can tell."""
     cb = session.client("codebuild")
     logs = session.client("logs")
 
@@ -33,35 +36,37 @@ def stream_build(session, build_id: str, poll_seconds: int = 3) -> str:
         stream = stream or log_info.get("streamName")
 
         if group and stream:
-            next_token = _drain(logs, group, stream, next_token)
+            next_token = _drain(logs, group, stream, next_token, shown)
 
         if status in terminal:
-            # One final drain to catch the last lines.
             if group and stream:
-                _drain(logs, group, stream, next_token)
+                _drain(logs, group, stream, next_token, shown)   # the last lines
             return status
 
         time.sleep(poll_seconds)
 
 
-def _drain(logs, group: str, stream: str, token: Optional[str]) -> Optional[str]:
-    kwargs = {
-        "logGroupName": group,
-        "logStreamName": stream,
-        "startFromHead": True,
-    }
-    if token:
-        kwargs["nextToken"] = token
-    try:
-        resp = logs.get_log_events(**kwargs)
-    except logs.exceptions.ResourceNotFoundException:
-        return token
-    for event in resp.get("events", []):
-        sys.stdout.write(event["message"])
-        if not event["message"].endswith("\n"):
-            sys.stdout.write("\n")
-    sys.stdout.flush()
-    return resp.get("nextForwardToken", token)
+def _drain(logs, group: str, stream: str, token: Optional[str], shown: Optional[list[str]] = None) -> Optional[str]:
+    """Print everything from `token` on. An answer holds at most 1 MB, and the same token back means the end."""
+    while True:
+        kwargs = {"logGroupName": group, "logStreamName": stream, "startFromHead": True}
+        if token:
+            kwargs["nextToken"] = token
+        try:
+            resp = logs.get_log_events(**kwargs)
+        except logs.exceptions.ResourceNotFoundException:
+            return token
+        for event in resp.get("events", []):
+            sys.stdout.write(event["message"])
+            if not event["message"].endswith("\n"):
+                sys.stdout.write("\n")
+            if shown is not None:
+                shown.append(event["message"])
+        sys.stdout.flush()
+        after = resp.get("nextForwardToken", token)
+        if after == token:
+            return token
+        token = after
 
 
 def replay(session, group: str, stream: str) -> None:

@@ -30,7 +30,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub = p.add_subparsers(dest="command", required=True)
 
-    # Bootstrap StrataCI into the customer account, and the Developer Edition
+    # Bootstrap StrataCI into the customer account, and the StrataBI SDK
     # lifecycle group. Imported lazily-safe: these only build argparse here.
     from strata.commands import bootstrap as _bootstrap, dev as _dev
     _bootstrap.add_parser(sub)
@@ -42,7 +42,8 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--to", dest="version", default="latest", help="Module version (default: latest).")
     sp.add_argument("--yes", action="store_true", help="Skip confirmation; auto-approve apply.")
     sp.add_argument("--reconfigure", action="store_true",
-                    help="Re-read strata.yaml and apply changes to the stored config (shows a diff, asks first).")
+                    help="Take the settings strata.yaml sets; stored settings it does not set stay. Shows a changed "
+                         "network and asks first.")
     sp.add_argument("--allow-replace", dest="allow_replace", action="store_true",
                     help="Let the plan destroy/replace protected infrastructure (VPC-bound SGs, ALB, ECS, tables...).")
 
@@ -52,33 +53,37 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--to", dest="version", default="latest")
     sp.add_argument("--yes", action="store_true")
     sp.add_argument("--reconfigure", action="store_true",
-                    help="Re-read strata.yaml and apply changes to the stored config (shows a diff, asks first).")
+                    help="Take the settings strata.yaml sets; stored settings it does not set stay. Shows a changed "
+                         "network and asks first.")
     sp.add_argument("--allow-replace", dest="allow_replace", action="store_true",
                     help="Let the plan destroy/replace protected infrastructure (VPC-bound SGs, ALB, ECS, tables...).")
 
-    sp = sub.add_parser("uninstall", help="Destroy/uninstall a module.")
+    sp = sub.add_parser("uninstall", help="Uninstall a module. Stops, with a list, before it would delete data.")
     sp.add_argument("module")
     sp.add_argument("--env", default="dev")
-    sp.add_argument("--yes", action="store_true")
+    from strata.commands._common import add_uninstall_flags
+    add_uninstall_flags(sp)
 
-    sp = sub.add_parser("install-stratabi", help="Install commercial StrataBI Enterprise (licensed).")
+    sp = sub.add_parser("install-stratabi", help="Install the StrataBI Platform (licensed).")
     sp.add_argument("--env", default="dev")
     sp.add_argument("--to", dest="version", default="latest")
     sp.add_argument("--yes", action="store_true")
     sp.add_argument("--reconfigure", action="store_true",
-                    help="Re-read strata.yaml and apply changes to the stored config (shows a diff, asks first).")
+                    help="Take the settings strata.yaml sets; stored settings it does not set stay. Shows a changed "
+                         "network and asks first.")
     sp.add_argument("--allow-replace", dest="allow_replace", action="store_true",
                     help="Let the plan destroy/replace protected infrastructure (VPC-bound SGs, ALB, ECS, tables...).")
 
-    sp = sub.add_parser("install-stratabi-dev", help="Install StrataBI Developer/Community edition (no StrataHQ contract).")
+    sp = sub.add_parser("install-stratabi-dev", help="Install the StrataBI SDK (no StrataHQ contract).")
     sp.add_argument("--env", default="dev")
     sp.add_argument("--to", dest="version", default="latest")
-    sp.add_argument("--source", default=None,
-                    help="HQ-free artifact source: a public URL (https://.../stratabi_dev.zip, "
-                         "e.g. a GitHub release), an s3:// URI, or 'customer_s3' (default: your bucket).")
+    sp.add_argument("--source", default=argparse.SUPPRESS,
+                    help="Where the bundle comes from. Default: the SDK's GitHub release. Or an https:// URL, an "
+                         "s3:// URI, or 'customer_s3' (your StrataCI bucket). StrataHQ is never contacted.")
     sp.add_argument("--yes", action="store_true")
     sp.add_argument("--reconfigure", action="store_true",
-                    help="Re-read strata.yaml and apply changes to the stored config (shows a diff, asks first).")
+                    help="Take the settings strata.yaml sets; stored settings it does not set stay. Shows a changed "
+                         "network and asks first.")
     sp.add_argument("--allow-replace", dest="allow_replace", action="store_true",
                     help="Let the plan destroy/replace protected infrastructure (VPC-bound SGs, ALB, ECS, tables...).")
 
@@ -105,6 +110,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ip.add_argument("--config", help="Path to the installation config (default: ./strata.yaml).")
     ip.add_argument("--out", help="Directory to write generated tfvars (default: ./infra if present).")
     ip.add_argument("--schema", help="Explicit module install-schema JSON (module init).")
+    ip.add_argument("--version",
+                    help="Module init: ask the settings of this version in StrataHQ. Default: an install.schema.json in "
+                         "this folder, else the latest version in StrataHQ.")
     ip.add_argument("--update", action="store_true", help="Re-prompt for all values, not just missing ones.")
     ip.add_argument("--non-interactive", dest="non_interactive", action="store_true",
                     help="Don't prompt; use saved config + defaults (fails if a required value is missing).")
@@ -131,7 +139,7 @@ def _build_parser() -> argparse.ArgumentParser:
     fb.add_argument("--metadata", help="Optional path to write a verification receipt (no presigned URL).")
 
     # dashboards: git <-> S3 sync for git-registered StrataBI dashboards
-    dboards = sub.add_parser("dashboards", help="Sync git-registered dashboards with S3 (StrataBI Enterprise).")
+    dboards = sub.add_parser("dashboards", help="Sync git-registered dashboards with S3 (StrataBI Platform).")
     dsub = dboards.add_subparsers(dest="dash_action", required=True)
     dpull = dsub.add_parser("pull", help="Download the git-registered dashboards into the local dir.")
     dsub.add_parser("list", help="List the git-registered dashboards.")
@@ -205,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
             "bootstrap": lambda: commands.bootstrap.run(settings, args),
             "dev": lambda: commands.dev.run(settings, args),
             "install": lambda: commands.install.run(settings, args),
-            "install-stratabi": lambda: commands.platform.run_enterprise(settings, args),
+            "install-stratabi": lambda: commands.platform.run_platform(settings, args),
             "install-stratabi-dev": lambda: commands.platform.run_dev(settings, args),
             "update": lambda: commands.update.run(settings, args),
             "uninstall": lambda: commands.uninstall.run(settings, args),

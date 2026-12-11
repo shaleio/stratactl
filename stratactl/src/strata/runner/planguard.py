@@ -120,7 +120,8 @@ def check_functions(plan: dict[str, Any], *, allow_foreign: bool = False,
             f"plan guard: StrataBI calls only this deployment's functions ({prefix}-*), and this plan would create "
             "or change Lambda functions outside it:\n" + format_functions(hits)
             + f"\nNothing was applied. Name every function {prefix}-<module_id>-<function> (the module templates do). "
-              "To deploy them anyway, re-run with --allow-foreign-functions: StrataBI will still not call them unless "
+              "To deploy them anyway, set STRATA_ALLOW_FOREIGN_FUNCTIONS=1 on the StrataCI runner, or pass "
+              "--allow-foreign-functions to `stratactl env plan-guard`: StrataBI will still not call them unless "
               "an operator lists them in its extra_invoke_functions."
         )
     return hits

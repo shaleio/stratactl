@@ -49,8 +49,10 @@ def load(path: Path) -> dict[str, Any]:
     yaml = _yaml()
     try:
         data = yaml.safe_load(path.read_text("utf-8")) or {}
-    except Exception as exc:  # noqa: BLE001
-        raise ConfigError(f"invalid installation config {path}: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - and not its text: it quotes the line, which may hold a secret
+        mark = getattr(exc, "problem_mark", None)
+        where = f"line {mark.line + 1}, column {mark.column + 1}" if mark is not None else type(exc).__name__
+        raise ConfigError(f"{path} is not valid YAML ({where}).") from None
     if not isinstance(data, dict):
         raise ConfigError(f"installation config {path} must be a mapping at the top level")
     return data

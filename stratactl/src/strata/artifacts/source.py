@@ -7,7 +7,7 @@ A module spec can be:
   * "s3://bucket/key/module.zip"  -> explicit customer S3 object
   * "https://.../module.zip"      -> explicit PUBLIC artifact (no StrataHQ contact,
                                      no entitlement) — e.g. a GitHub release of the
-                                     source-available Developer / Community edition.
+                                     source-available StrataBI SDK.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from strata.config.models import Settings
+from strata.errors import ConfigError
 
 KIND_STRATAHQ = "stratahq"
 KIND_CUSTOMER = "customer_s3"
@@ -38,8 +39,11 @@ def _norm_module_id(name: str) -> str:
 def resolve_source(module_spec: str, settings: Settings,
                    cli_source: Optional[str] = None) -> SourceSpec:
     # Explicit http(s) URL is a PUBLIC artifact — fetched directly, no StrataHQ,
-    # no entitlement (used by the source-available dev/community edition).
-    if module_spec.startswith(("http://", "https://")):
+    # no entitlement (used by the source-available StrataBI SDK).
+    if module_spec.lower().startswith("http://"):
+        raise ConfigError("a bundle is fetched over https only: an http:// download can be changed on the way. "
+                          "Use an https:// or s3:// address.")
+    if module_spec.startswith("https://"):
         tail = module_spec.split("/")[-1].split("?")[0]
         module_id = _norm_module_id(tail.removesuffix(".zip"))
         return SourceSpec(kind=KIND_PUBLIC, module_id=module_id, public_url=module_spec)
