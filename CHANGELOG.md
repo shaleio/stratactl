@@ -3,6 +3,13 @@
 All notable changes to StrataCTL. Format loosely follows Keep a Changelog;
 versions follow the package version in `pyproject.toml`.
 
+## [1.9.2] — 2026-12-11
+
+### Fixed
+- **StrataHQ's address is built in again** (`https://hq.shaleio.com/v1`). 1.9.1 left it out, so installing a licensed module stopped
+  with "No StrataHQ endpoint" until `STRATA_HQ_ENDPOINT` was set. Your license token is all you need to set. An address you
+  set yourself still wins.
+
 ## [1.9.1] — 2026-12-11
 
 ### StrataBI SDK

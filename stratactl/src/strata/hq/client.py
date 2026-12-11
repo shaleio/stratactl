@@ -95,8 +95,8 @@ def check_entitlement(hq: HQConfig, customer_id: str, module_id: str,
     it is not an acceptance of separate terms (Standard Order Terms 12.6)."""
     if not hq.endpoint:
         raise ConfigError(
-            "No StrataHQ endpoint. Set STRATA_HQ_ENDPOINT (your onboarding gives the value), add "
-            "endpoint under [hq] in your config file, or store it in SSM (/strataci/hq/endpoint)."
+            "The StrataHQ endpoint is set to nothing. Remove the empty setting (endpoint under [hq] in your config "
+            "file, or SSM /strataci/hq/endpoint), or set it to https://hq.shaleio.com/v1."
         )
     if not hq.token:
         raise ConfigError(

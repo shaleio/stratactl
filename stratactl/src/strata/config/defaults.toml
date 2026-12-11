@@ -3,16 +3,15 @@
 #
 # The codebase reads the resolved Settings object from strata.config.provider.
 # Any layer (CLI flag > env > local file > SSM/Secrets > this file) overrides it.
-# No StrataHQ location is packaged: your Shaleio onboarding gives you the endpoint.
 # ============================================================================
 
 [hq]
-# The StrataHQ entitlement endpoint, from your onboarding (https://<stratahq-host>/v1). Needed for
-# licensed modules only; `stratactl dev` and bundles you built do not use it. Set one of:
+# StrataHQ's address. Used for licensed modules only; `stratactl dev` and bundles you built do not use it.
+# To use another one, set one of:
 #   STRATA_HQ_ENDPOINT              environment
 #   [hq] endpoint = "..."           ./.stratactl.toml or ~/.stratactl/config.toml
 #   /strataci/hq/endpoint           SSM parameter in your account
-endpoint        = ""
+endpoint        = "https://hq.shaleio.com/v1"
 # Shown by `stratactl init` only: downloads use the signed links StrataHQ returns. Optional (STRATA_HQ_BUCKET).
 artifact_bucket = ""
 region          = "us-east-1"

@@ -69,7 +69,7 @@ stratactl bootstrap --profile <aws-profile> --region <aws-region> --run
 
 # 2. Install
 stratactl init                                            # show resolved config + expected resources
-stratactl install <module> --source stratahq --env dev    # a licensed module (STRATA_HQ_ENDPOINT and STRATA_HQ_TOKEN set)
+stratactl install <module> --source stratahq --env dev    # a licensed module (STRATA_HQ_TOKEN set)
 stratactl dev install                                     # StrataBI SDK, from its GitHub release (no StrataHQ)
 stratactl list
 ```
@@ -105,12 +105,12 @@ Everything resolves through `strata.config.provider.load_settings()` in this pre
 `~/.stratactl/config.toml`) → AWS SSM (`/strataci/hq/*`) → packaged defaults
 (`stratactl/src/strata/config/defaults.toml`).
 
-No StrataHQ location is packaged. Licensed modules need two values from your Shaleio onboarding:
+Licensed modules need your license token. StrataHQ's address is packaged; set it only to use another one:
 
 | Setting | Environment | Local file, `[hq]` | SSM |
 |---|---|---|---|
-| Entitlement endpoint | `STRATA_HQ_ENDPOINT` | `endpoint` | `/strataci/hq/endpoint` |
 | License token | `STRATA_HQ_TOKEN` | `token` | `/strataci/hq/token` |
+| Entitlement endpoint | `STRATA_HQ_ENDPOINT` | `endpoint` | `/strataci/hq/endpoint` |
 
 `stratactl dev` and modules you built (`stratactl install ./my-module`) need neither.
 

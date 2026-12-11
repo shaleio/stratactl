@@ -30,10 +30,9 @@ Settings resolve in this precedence (highest first): **CLI flag → env (`STRATA
 → `./.stratactl.toml` → `~/.stratactl/config.toml` → AWS SSM (`/strataci/hq/*`) →
 packaged defaults**. Point it at a customer account by pasting the
 `stratactl_customer_config` output from `strataci-runner` into your config, and set
-the StrataHQ endpoint and license token from your onboarding (no endpoint is packaged):
+your license token:
 
 ```bash
-export STRATA_HQ_ENDPOINT=<your StrataHQ endpoint>
 export STRATA_HQ_TOKEN=<your license token>
 ```
 
@@ -112,7 +111,6 @@ for sandboxes deployed before the guard rails, and an example SCP:
 # 0. one-time per account: scaffold the runner  (see ../strataci-runner)
 # 1. build the runtime container image          (see ../build_template)  -> ECR image URI
 # 2. configure + deploy:
-export STRATA_HQ_ENDPOINT=<endpoint>
 export STRATA_HQ_TOKEN=<token>
 stratactl init            # set stratabi_image=<ECR URI>, vpc_id, subnets, allowed_ip_cidrs
 stratactl install-stratabi

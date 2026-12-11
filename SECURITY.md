@@ -3,7 +3,7 @@
 This file records the security posture of StrataCTL and its StrataCI execution plane as built: what
 they are allowed to do, who may use them, where data can go, the choices we made and why, and what
 to check and configure yourself. It is for your own due diligence; where the code does not settle a
-point it says **not determined**. It describes StrataCTL 1.9.1 as of 2026-12-11 (section 14). Who
+point it says **not determined**. It describes StrataCTL 1.9.2 as of 2026-12-11 (section 14). Who
 must be trusted, and what any replacement pipeline must keep, is set out in
 `strataci-runner/TRUST-MODEL.md`.
 
@@ -272,7 +272,7 @@ network with outbound internet access. Outbound destinations:
 
 | From | To | Why |
 |---|---|---|
-| CLI | StrataHQ's entitlement endpoint over HTTPS (`[hq] endpoint`) | Licensed installs, `fetch-bundle`, `entitlement resolve`, `fetch-runtime` |
+| CLI | StrataHQ's entitlement endpoint over HTTPS (`[hq] endpoint`, by default `https://hq.shaleio.com/v1`) | Licensed installs, `fetch-bundle`, `entitlement resolve`, `fetch-runtime` |
 | CLI | Amazon S3 presigned URLs returned by StrataHQ | `fetch-bundle`, `fetch-runtime`, and reading a module's questions |
 | CLI | `github.com` and the download host it redirects to, over HTTPS | The StrataBI SDK's release manifest, for `stratactl dev install` without `--source` |
 | CLI | AWS endpoints in your region (`sts`, `s3`, `dynamodb`, `codebuild`, `logs`, `ssm`, `ec2`) | Normal operation |
@@ -711,9 +711,9 @@ an SBOM for a specific release, at the same address.
 
 ## 14. Version and date
 
-This file describes StrataCTL and StrataCI 1.9.1 as of 2026-12-11 (the version comes from
+This file describes StrataCTL and StrataCI 1.9.2 as of 2026-12-11 (the version comes from
 `stratactl/src/strata/__init__.py`, which `stratactl/pyproject.toml` reads). The sandbox guard rails
-are part of this version. A sandbox pipeline an earlier version created gets them when you run
+are part of it since 1.9.1. A sandbox pipeline an earlier version created gets them when you run
 `stratactl bootstrap --run` with this one; until then this version's runner refuses every sandbox
 job on it (`strataci-runner/TRUST-MODEL.md`, "Upgrading"). Check the version you install
 (`stratactl --version`) against this one; a later version updates this file.
